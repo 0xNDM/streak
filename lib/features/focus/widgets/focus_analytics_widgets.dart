@@ -9,6 +9,7 @@ import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
 import 'package:streak/features/focus/data/focus_stats.dart';
+import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_dashboard_widgets.dart';
 import 'package:streak/features/habits/state/habits_controller.dart';
@@ -244,13 +245,6 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
 
   DateTime get _now => AppClock.now();
 
-  DateTime _computeWeekStart(int weekStart) {
-    final today =
-        _now.subtract(Duration(hours: AppClock.cutoffHour)).atMidnight;
-    final anchor = today.startOfWeek(weekStart);
-    return anchor.add(Duration(days: _weekOffset * 7));
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = context.colors;
@@ -259,8 +253,19 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
     final settings = context.watch<SettingsController>();
     final activeWeekStart =
         widget.weekStart == 1 ? settings.weekStart : widget.weekStart;
-    final start = _computeWeekStart(activeWeekStart);
-    final end = start.add(const Duration(days: 6));
+
+    final selection = FocusTimeframeSelection(
+      timeframe: FocusTimeframe.week,
+      offset: _weekOffset,
+    );
+
+    final range = selection.dateRange(
+      now: _now,
+      weekStart: activeWeekStart,
+      oldestSession: focus.firstSessionDate,
+    );
+    final start = range.start;
+    final end = range.end.subtract(const Duration(days: 1));
     final formatRange =
         DateFormat.MMMd(Localizations.localeOf(context).toString());
     final rangeText =
@@ -284,6 +289,88 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final weekDropdown = PopupMenuButton<int>(
+      initialValue: _weekOffset,
+      tooltip: '',
+      elevation: 6,
+      constraints: const BoxConstraints(maxHeight: 360, maxWidth: 300),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: scheme.outlineVariant.withValues(alpha: 0.2),
+        ),
+      ),
+      color: scheme.surface,
+      onSelected: (offset) => setState(() => _weekOffset = offset),
+      itemBuilder: (ctx) {
+        final options = selection.availableOptions(
+          now: _now,
+          weekStart: activeWeekStart,
+          oldestSession: focus.firstSessionDate,
+          locale: Localizations.localeOf(context).toString(),
+        );
+        return [
+          for (final opt in options)
+            PopupMenuItem<int>(
+              value: opt.offset,
+              height: 38,
+              child: Row(
+                children: [
+                  if (opt.offset == _weekOffset) ...[
+                    Icon(LucideIcons.check, size: 14, color: widget.accent),
+                    const SizedBox(width: 8),
+                  ] else ...[
+                    const SizedBox(width: 22),
+                  ],
+                  Expanded(
+                    child: Text(
+                      opt.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: opt.offset == _weekOffset
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                        color: opt.offset == _weekOffset
+                            ? widget.accent
+                            : scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ];
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              selection.formatPeriod(
+                now: _now,
+                weekStart: activeWeekStart,
+                oldestSession: focus.firstSessionDate,
+                locale: Localizations.localeOf(context).toString(),
+              ),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: widget.accent,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(LucideIcons.chevronDown, size: 14, color: context.tokens.muted),
+          ],
+        ),
+      ),
+    );
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -340,25 +427,23 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  weekDropdown,
+                  const SizedBox(width: 4),
                   IconButton(
                     icon: const Icon(LucideIcons.chevronLeft, size: 18),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => setState(() => _weekOffset--),
+                    tooltip: 'Previous week',
+                    onPressed: _weekOffset > -51
+                        ? () => setState(() => _weekOffset--)
+                        : null,
                   ),
-                  if (_weekOffset != 0)
-                    TextButton(
-                      style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact),
-                      onPressed: () => setState(() => _weekOffset = 0),
-                      child: Text(context.l10n.today,
-                          style: const TextStyle(fontSize: 12)),
-                    ),
                   IconButton(
                     icon: const Icon(LucideIcons.chevronRight, size: 18),
                     visualDensity: VisualDensity.compact,
-                    onPressed: _weekOffset >= 0
-                        ? null
-                        : () => setState(() => _weekOffset++),
+                    tooltip: 'Next week',
+                    onPressed: _weekOffset < 0
+                        ? () => setState(() => _weekOffset++)
+                        : null,
                   ),
                 ],
               ),
@@ -568,6 +653,7 @@ class _DailyTrackRow extends StatelessWidget {
     final firstTag = session.labelIds.isEmpty ? '' : session.labelIds.first;
     final tagColor = firstTag.isNotEmpty ? focus.colorForLabel(firstTag) : null;
     final color = tagColor ?? habit?.color ?? defaultAccent;
+    final pillAlpha = computeIntensityAlpha(session.intensityPercent);
 
     final timeFormat = DateFormat('HH:mm');
     final endTime = session.endedAt;
@@ -611,7 +697,7 @@ class _DailyTrackRow extends StatelessWidget {
         ),
         child: Container(
           decoration: BoxDecoration(
-            color: color,
+            color: color.withValues(alpha: pillAlpha),
             borderRadius: BorderRadius.circular(pillWidth > 12 ? 5 : 2),
             border: Border.all(
               color: Colors.white.withValues(
@@ -621,7 +707,7 @@ class _DailyTrackRow extends StatelessWidget {
             ),
             boxShadow: [
               BoxShadow(
-                color: color.withValues(alpha: 0.4),
+                color: color.withValues(alpha: 0.35 * pillAlpha),
                 blurRadius: 3,
                 offset: const Offset(0, 1),
               ),
@@ -631,6 +717,17 @@ class _DailyTrackRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Computes session pill opacity based on focus intensity (0-100%).
+/// - 0–20%: 0.30
+/// - 20–90%: 0.30 + ((efficiency - 20) / 70) * 0.70
+/// - 90–100%: 1.0
+double computeIntensityAlpha(num intensityPercent) {
+  final clamped = intensityPercent.clamp(0, 100).toDouble();
+  if (clamped <= 20.0) return 0.30;
+  if (clamped >= 90.0) return 1.0;
+  return 0.30 + ((clamped - 20.0) / 70.0) * 0.70;
 }
 
 /// Formats total seconds with padded minutes (e.g. 2h 05m or 45m).
