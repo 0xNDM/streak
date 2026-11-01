@@ -228,21 +228,68 @@ class FocusController extends ChangeNotifier {
     return !elapsed.isNegative && elapsed <= editWindow;
   }
 
+  FocusSession? findConflictingSession({
+    required String id,
+    required DateTime startedAt,
+    required DateTime endedAt,
+  }) {
+    for (final candidate in _sessions) {
+      if (candidate.id != id &&
+          candidate.startedAt.isBefore(endedAt) &&
+          candidate.endedAt.isAfter(startedAt)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   Future<FocusSession?> editSession({
     required String id,
-    required int seconds,
+    DateTime? startedAt,
+    int? pauseSeconds,
     required List<String> labelIds,
+    int? seconds,
   }) async {
     final old = _sessionById(id);
-    if (old == null || seconds <= 0 || !canEditSession(old)) return null;
-    final newStartedAt = old.endedAt.subtract(Duration(seconds: seconds));
-    final span = old.endedAt.difference(newStartedAt).inSeconds;
-    final pauseSeconds = span > seconds ? span - seconds : 0;
+    if (old == null || !canEditSession(old)) return null;
+    final endedAt = old.endedAt;
+
+    final DateTime newStartedAt;
+    if (startedAt != null) {
+      newStartedAt = startedAt;
+    } else if (seconds != null) {
+      newStartedAt = endedAt.subtract(Duration(seconds: seconds));
+    } else {
+      newStartedAt = old.startedAt;
+    }
+
+    if (newStartedAt.isAfter(endedAt)) return null;
+    if (newStartedAt.isAfter(DateTime.now())) return null;
+
+    final span = endedAt.difference(newStartedAt).inSeconds;
+    if (span <= 0) return null;
+
+    final int newPauseSeconds;
+    if (pauseSeconds != null) {
+      newPauseSeconds = pauseSeconds.clamp(0, span);
+    } else if (seconds != null) {
+      newPauseSeconds = span > seconds ? span - seconds : 0;
+    } else {
+      newPauseSeconds = old.pauseSeconds.clamp(0, span);
+    }
+
+    final newFocus = (span - newPauseSeconds).clamp(0, span);
+    if (newFocus <= 0) return null;
+
+    if (findConflictingSession(id: id, startedAt: newStartedAt, endedAt: endedAt) != null) {
+      return null;
+    }
+
     final updated = old.copyWith(
-      pauseSeconds: pauseSeconds,
       startedAt: newStartedAt,
+      pauseSeconds: newPauseSeconds,
       labelIds: labelIds,
-      counted: seconds == old.seconds ? old.counted : false,
+      counted: newFocus == old.seconds ? old.counted : false,
     );
     await _keep(updated);
     notifyListeners();

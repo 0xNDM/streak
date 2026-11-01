@@ -11,9 +11,14 @@ import 'package:streak/features/focus/widgets/focus_label_picker.dart';
 import 'package:streak/features/habits/state/habits_controller.dart';
 
 class _SessionEdit {
-  const _SessionEdit({required this.seconds, required this.labelIds});
+  const _SessionEdit({
+    required this.startedAt,
+    required this.pauseSeconds,
+    required this.labelIds,
+  });
 
-  final int seconds;
+  final DateTime startedAt;
+  final int pauseSeconds;
   final List<String> labelIds;
 }
 
@@ -36,7 +41,8 @@ Future<void> editFocusSession(
 
   final updated = await focus.editSession(
     id: session.id,
-    seconds: edit.seconds,
+    startedAt: edit.startedAt,
+    pauseSeconds: edit.pauseSeconds,
     labelIds: edit.labelIds,
   );
   if (updated == null) {
@@ -68,57 +74,108 @@ class _SessionEditDialog extends StatefulWidget {
 }
 
 class _SessionEditDialogState extends State<_SessionEditDialog> {
-  late final TextEditingController _duration;
-  late Set<String> _labelIds = widget.session.labelIds.toSet();
-  int? _seconds;
+  late DateTime _startedAt;
+  late final TextEditingController _pauseController;
+  late Set<String> _labelIds;
+  int? _pauseMinutes;
 
   @override
   void initState() {
     super.initState();
-    _seconds = widget.session.seconds;
-    _duration = TextEditingController(
-      text: _formatMinutes(widget.session.seconds),
-    );
+    _startedAt = widget.session.startedAt;
+    _labelIds = widget.session.labelIds.toSet();
+    final initialPause = (widget.session.pauseSeconds / 60).round();
+    _pauseMinutes = initialPause;
+    _pauseController = TextEditingController(text: '$initialPause');
   }
 
   @override
   void dispose() {
-    _duration.dispose();
+    _pauseController.dispose();
     super.dispose();
   }
 
-  String _formatMinutes(int seconds) {
-    final minutes = seconds / 60;
-    return minutes == minutes.roundToDouble()
-        ? '${minutes.round()}'
-        : minutes.toStringAsFixed(1);
+  Future<void> _pickStartTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(_startedAt),
+    );
+    if (picked != null) {
+      setState(() {
+        _startedAt = DateTime(
+          widget.session.startedAt.year,
+          widget.session.startedAt.month,
+          widget.session.startedAt.day,
+          picked.hour,
+          picked.minute,
+        );
+      });
+    }
   }
 
-  void _onDurationChanged(String value) {
-    final minutes = double.tryParse(value.replaceAll(',', '.').trim());
+  void _onPauseChanged(String value) {
+    final parsed = int.tryParse(value.trim());
     setState(() {
-      _seconds = minutes == null ? null : (minutes * 60).round();
+      _pauseMinutes = parsed;
     });
   }
 
-  void _save() {
-    final seconds = _seconds;
-    if (seconds == null || seconds <= 0) return;
+  void _save(bool isValid) {
+    if (!isValid) return;
+    final pauseSec = (_pauseMinutes ?? 0) * 60;
     Navigator.of(context).pop(
-      _SessionEdit(seconds: seconds, labelIds: _labelIds.toList()),
+      _SessionEdit(
+        startedAt: _startedAt,
+        pauseSeconds: pauseSec,
+        labelIds: _labelIds.toList(),
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final locale = Localizations.localeOf(context).toString();
-    final end = widget.session.endedAt;
-    final seconds = _seconds;
-    final start = seconds == null || seconds <= 0
-        ? null
-        : end.subtract(Duration(seconds: seconds));
     final timeFormat = DateFormat.jm(locale);
-    final valid = seconds != null && seconds > 0;
+    final endedAt = widget.session.endedAt;
+    final now = DateTime.now();
+
+    final isStartAfterEnd = !_startedAt.isBefore(endedAt);
+    final isFutureStart = _startedAt.isAfter(now);
+    final spanSeconds = endedAt.difference(_startedAt).inSeconds;
+
+    final pauseMinutes = _pauseMinutes;
+    final pauseSeconds = (pauseMinutes ?? 0) * 60;
+    final isPauseValid = pauseMinutes != null &&
+        pauseMinutes >= 0 &&
+        spanSeconds > 0 &&
+        pauseSeconds < spanSeconds;
+
+    final focus = context.watch<FocusController>();
+    final conflicting = (!isStartAfterEnd && !isFutureStart && spanSeconds > 0)
+        ? focus.findConflictingSession(
+            id: widget.session.id,
+            startedAt: _startedAt,
+            endedAt: endedAt,
+          )
+        : null;
+    final hasConflict = conflicting != null;
+
+    final isValid = !isStartAfterEnd && !isFutureStart && isPauseValid && !hasConflict;
+
+    String? pauseErrorText;
+    if (pauseMinutes == null) {
+      pauseErrorText = context.l10n.focus_edit_invalid;
+    } else if (pauseMinutes < 0) {
+      pauseErrorText = 'Pause cannot be negative';
+    } else if (spanSeconds > 0 && pauseSeconds >= spanSeconds) {
+      pauseErrorText = 'Pause must be less than session span';
+    }
+
+    final showDerived = isPauseValid && !isStartAfterEnd && spanSeconds > 0;
+    final derivedFocus = showDerived ? spanSeconds - pauseSeconds : 0;
+    final derivedIntensity = (showDerived && spanSeconds > 0)
+        ? ((derivedFocus / spanSeconds) * 100).round().clamp(0, 100)
+        : 100;
 
     return AlertDialog(
       title: Text(context.l10n.focus_edit_session),
@@ -127,31 +184,182 @@ class _SessionEditDialogState extends State<_SessionEditDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            TextField(
-              controller: _duration,
-              autofocus: true,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+            Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickStartTime,
+                    borderRadius: BorderRadius.circular(8),
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'Start time',
+                        suffixIcon: Icon(Icons.access_time, size: 18),
+                        border: OutlineInputBorder(),
+                      ),
+                      child: Text(
+                        timeFormat.format(_startedAt),
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: InputDecorator(
+                    decoration: InputDecoration(
+                      labelText: 'End time (locked)',
+                      suffixIcon: Icon(
+                        Icons.lock_outline,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      border: const OutlineInputBorder(),
+                    ),
+                    child: Text(
+                      timeFormat.format(endedAt),
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (isStartAfterEnd) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: 14,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Start time must be before end time',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ],
               ),
+            ] else if (isFutureStart) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: 14,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Start time cannot be in the future',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ] else if (hasConflict) ...[
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Icon(
+                    Icons.error_outline,
+                    size: 14,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Overlaps with another session',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            TextField(
+              controller: _pauseController,
+              keyboardType: TextInputType.number,
               inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                FilteringTextInputFormatter.digitsOnly,
               ],
               decoration: InputDecoration(
                 labelText:
-                    '${context.l10n.focus_duration} (${context.l10n.unit_minutes})',
-                errorText: valid ? null : context.l10n.focus_edit_invalid,
+                    '${context.l10n.focus_pause} (${context.l10n.unit_minutes})',
+                errorText: pauseErrorText,
+                border: const OutlineInputBorder(),
               ),
-              onChanged: _onDurationChanged,
-              onSubmitted: (_) => _save(),
+              onChanged: _onPauseChanged,
+              onSubmitted: (_) => _save(isValid),
             ),
-            const SizedBox(height: 8),
-            Text(
-              start == null
-                  ? timeFormat.format(end)
-                  : '${timeFormat.format(start)} - ${timeFormat.format(end)}',
-              style: TextStyle(
-                fontSize: 12.5,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest
+                    .withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.timer_outlined,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        showDerived
+                            ? 'Focus: ${formatDuration(derivedFocus)}'
+                            : 'Focus: --',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.bolt,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        showDerived
+                            ? 'Intensity: $derivedIntensity%'
+                            : 'Intensity: --',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 18),
@@ -173,7 +381,7 @@ class _SessionEditDialogState extends State<_SessionEditDialog> {
           child: Text(context.l10n.cancel),
         ),
         FilledButton(
-          onPressed: valid ? _save : null,
+          onPressed: isValid ? () => _save(isValid) : null,
           child: Text(context.l10n.save),
         ),
       ],

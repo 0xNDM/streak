@@ -200,6 +200,240 @@ void main() {
       expect(updated, isNull);
       expect(LocalStore.readFocusSessions().single.seconds, 1500);
     });
+
+    test('valid edit updating start time and pause duration', () async {
+      final endedAt = DateTime.now().subtract(const Duration(hours: 1));
+      final initialStart = endedAt.subtract(const Duration(minutes: 60));
+      await LocalStore.writeFocusSession(FocusSession(
+        id: 'session-1',
+        habitId: 'read',
+        targetMinutes: 60,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: initialStart,
+        endedAt: endedAt,
+        counted: true,
+      ));
+      final focus = _controller();
+
+      final newStart = endedAt.subtract(const Duration(minutes: 90));
+      final updated = await focus.editSession(
+        id: 'session-1',
+        startedAt: newStart,
+        pauseSeconds: 900,
+        labelIds: const ['study'],
+      );
+
+      expect(updated, isNotNull);
+      expect(updated!.startedAt, newStart);
+      expect(updated.endedAt, endedAt);
+      expect(updated.pauseSeconds, 900);
+      expect(updated.spanSeconds, 5400);
+      expect(updated.seconds, 4500);
+      expect(updated.labelIds, ['study']);
+      expect(updated.counted, isFalse);
+    });
+
+    test('pause-only change updating derived focus duration and intensity', () async {
+      final endedAt = DateTime.now().subtract(const Duration(hours: 1));
+      final start = endedAt.subtract(const Duration(hours: 1));
+      await LocalStore.writeFocusSession(FocusSession(
+        id: 'session-pause',
+        habitId: 'read',
+        targetMinutes: 60,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: start,
+        endedAt: endedAt,
+      ));
+      final focus = _controller();
+
+      final updated = await focus.editSession(
+        id: 'session-pause',
+        pauseSeconds: 1800,
+        labelIds: const [],
+      );
+
+      expect(updated, isNotNull);
+      expect(updated!.spanSeconds, 3600);
+      expect(updated.pauseSeconds, 1800);
+      expect(updated.seconds, 1800);
+      expect(updated.intensityPercent, 50);
+    });
+
+    test('overlap check rejecting overlapping time with another session', () async {
+      final base = DateTime.now().subtract(const Duration(hours: 4));
+      final sessionA = FocusSession(
+        id: 'session-a',
+        habitId: 'read',
+        targetMinutes: 60,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: base,
+        endedAt: base.add(const Duration(hours: 1)),
+      );
+      final sessionB = FocusSession(
+        id: 'session-b',
+        habitId: 'read',
+        targetMinutes: 60,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: base.add(const Duration(hours: 2)),
+        endedAt: base.add(const Duration(hours: 3)),
+      );
+      await LocalStore.writeFocusSession(sessionA);
+      await LocalStore.writeFocusSession(sessionB);
+      final focus = _controller();
+
+      final overlapStart = base.add(const Duration(minutes: 30));
+      final conflict = focus.findConflictingSession(
+        id: 'session-b',
+        startedAt: overlapStart,
+        endedAt: sessionB.endedAt,
+      );
+      expect(conflict, isNotNull);
+      expect(conflict!.id, 'session-a');
+
+      final updated = await focus.editSession(
+        id: 'session-b',
+        startedAt: overlapStart,
+        labelIds: const [],
+      );
+      expect(updated, isNull);
+    });
+
+    test('overlap check excluding self (no false self-conflict)', () async {
+      final base = DateTime.now().subtract(const Duration(hours: 2));
+      final sessionA = FocusSession(
+        id: 'session-self',
+        habitId: 'read',
+        targetMinutes: 60,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: base,
+        endedAt: base.add(const Duration(hours: 1)),
+      );
+      await LocalStore.writeFocusSession(sessionA);
+      final focus = _controller();
+
+      final newStart = base.add(const Duration(minutes: 15));
+      final conflict = focus.findConflictingSession(
+        id: 'session-self',
+        startedAt: newStart,
+        endedAt: sessionA.endedAt,
+      );
+      expect(conflict, isNull);
+
+      final updated = await focus.editSession(
+        id: 'session-self',
+        startedAt: newStart,
+        labelIds: const [],
+      );
+      expect(updated, isNotNull);
+      expect(updated!.startedAt, newStart);
+    });
+
+    test('start time after end time rejected', () async {
+      final endedAt = DateTime.now().subtract(const Duration(hours: 1));
+      await LocalStore.writeFocusSession(FocusSession(
+        id: 'session-invalid-start',
+        habitId: 'read',
+        targetMinutes: 30,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: endedAt.subtract(const Duration(minutes: 30)),
+        endedAt: endedAt,
+      ));
+      final focus = _controller();
+
+      final afterEnd = await focus.editSession(
+        id: 'session-invalid-start',
+        startedAt: endedAt.add(const Duration(minutes: 5)),
+        labelIds: const [],
+      );
+      expect(afterEnd, isNull);
+
+      final sameAsEnd = await focus.editSession(
+        id: 'session-invalid-start',
+        startedAt: endedAt,
+        labelIds: const [],
+      );
+      expect(sameAsEnd, isNull);
+    });
+
+    test('future start time rejected', () async {
+      final endedAt = DateTime.now().add(const Duration(hours: 1));
+      await LocalStore.writeFocusSession(FocusSession(
+        id: 'session-future',
+        habitId: 'read',
+        targetMinutes: 30,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: DateTime.now().subtract(const Duration(minutes: 10)),
+        endedAt: endedAt,
+      ));
+      final focus = _controller();
+
+      final futureStart = DateTime.now().add(const Duration(minutes: 15));
+      final updated = await focus.editSession(
+        id: 'session-future',
+        startedAt: futureStart,
+        labelIds: const [],
+      );
+      expect(updated, isNull);
+    });
+
+    test('label-only edit preserves counted: true', () async {
+      final endedAt = DateTime.now().subtract(const Duration(hours: 1));
+      await LocalStore.writeFocusSession(FocusSession(
+        id: 'session-labels',
+        habitId: 'read',
+        targetMinutes: 25,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: endedAt.subtract(const Duration(minutes: 25)),
+        endedAt: endedAt,
+        counted: true,
+        labelIds: const ['old-label'],
+      ));
+      final focus = _controller();
+
+      final updated = await focus.editSession(
+        id: 'session-labels',
+        labelIds: const ['new-label-1', 'new-label-2'],
+      );
+
+      expect(updated, isNotNull);
+      expect(updated!.counted, isTrue);
+      expect(updated.labelIds, ['new-label-1', 'new-label-2']);
+      expect(updated.seconds, 1500);
+    });
+
+    test('focus duration change resets counted: false', () async {
+      final endedAt = DateTime.now().subtract(const Duration(hours: 1));
+      await LocalStore.writeFocusSession(FocusSession(
+        id: 'session-duration-change',
+        habitId: 'read',
+        targetMinutes: 25,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: endedAt.subtract(const Duration(minutes: 25)),
+        endedAt: endedAt,
+        counted: true,
+      ));
+      final focus = _controller();
+
+      final newStart = endedAt.subtract(const Duration(minutes: 20));
+      final updated = await focus.editSession(
+        id: 'session-duration-change',
+        startedAt: newStart,
+        labelIds: const [],
+      );
+
+      expect(updated, isNotNull);
+      expect(updated!.seconds, 1200);
+      expect(updated.counted, isFalse);
+    });
   });
 
   group('countdown', () {
