@@ -6,6 +6,7 @@ import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/date_labels.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_period_navigator.dart';
 import 'package:streak/features/settings/widgets/settings_rows.dart';
@@ -16,11 +17,52 @@ class FocusWeekdayAveragesCard extends StatefulWidget {
     required this.focus,
     this.weekStart = 1,
     required this.accent,
+    this.selection,
   });
 
   final FocusController focus;
   final int weekStart;
   final Color accent;
+  final FocusTimeframeSelection? selection;
+
+  static Map<int, double> computeAverages({
+    required List<FocusSession> sessions,
+    required DateTimeRange range,
+    required DateTime now,
+  }) {
+    final start = range.start.atMidnight;
+    final end = range.end.atMidnight;
+    final today = now.atMidnight;
+    final limit = end.isBefore(today) ? end.addDays(-1) : today;
+
+    final weekdayOccurrences = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
+    if (!start.isAfter(limit)) {
+      var cursor = start;
+      while (!cursor.isAfter(limit)) {
+        weekdayOccurrences[cursor.weekday] =
+            (weekdayOccurrences[cursor.weekday] ?? 0) + 1;
+        cursor = cursor.addDays(1);
+      }
+    }
+
+    final weekdayTotals = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
+    for (final session in sessions) {
+      for (final slice in session.slices()) {
+        final d = slice.countedOn.atMidnight;
+        if (!d.isBefore(start) && d.isBefore(end)) {
+          weekdayTotals[d.weekday] =
+              (weekdayTotals[d.weekday] ?? 0) + slice.seconds;
+        }
+      }
+    }
+
+    final averages = <int, double>{};
+    for (var i = 1; i <= 7; i++) {
+      final occ = weekdayOccurrences[i] ?? 0;
+      averages[i] = occ == 0 ? 0.0 : (weekdayTotals[i] ?? 0) / occ;
+    }
+    return averages;
+  }
 
   @override
   State<FocusWeekdayAveragesCard> createState() =>
@@ -37,9 +79,23 @@ class _FocusWeekdayAveragesCardState extends State<FocusWeekdayAveragesCard> {
     final locale = Localizations.localeOf(context);
     final now = AppClock.now();
 
-    final weekdayAverages = _subTab == 0
-        ? widget.focus.monthWeekdayAverageSeconds(offset: _offset, now: now)
-        : widget.focus.weekdayAverageSeconds;
+    final Map<int, double> weekdayAverages;
+    if (widget.selection != null) {
+      final range = widget.selection!.dateRange(
+        now: now,
+        weekStart: widget.weekStart,
+        oldestSession: widget.focus.firstSessionDate,
+      );
+      weekdayAverages = FocusWeekdayAveragesCard.computeAverages(
+        sessions: widget.focus.sessions,
+        range: range,
+        now: now,
+      );
+    } else {
+      weekdayAverages = _subTab == 0
+          ? widget.focus.monthWeekdayAverageSeconds(offset: _offset, now: now)
+          : widget.focus.weekdayAverageSeconds;
+    }
 
     // Weekday order starting from weekStart
     final orderedWeekdays = <int>[];
@@ -80,6 +136,56 @@ class _FocusWeekdayAveragesCardState extends State<FocusWeekdayAveragesCard> {
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
+              if (widget.selection != null) {
+                return Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        LucideIcons.calendarDays,
+                        color: Color(0xFF10B981),
+                        size: 18,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.l10n.focus_day_of_week,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          if (maxWeekdayAvg > 0)
+                            Text(
+                              context.l10n.focus_peak_weekday(
+                                weekdayNameFormat.format(DateTime(2024, 1, bestWeekday)),
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: context.tokens.muted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+
               final title = Row(
                 children: [
                   Container(

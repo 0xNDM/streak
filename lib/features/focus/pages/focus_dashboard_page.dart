@@ -11,6 +11,7 @@ import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/core/widgets/app_confirm_dialog.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
 import 'package:streak/features/focus/data/focus_stats.dart';
+import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_actions.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_analytics_widgets.dart';
@@ -19,7 +20,6 @@ import 'package:streak/features/focus/widgets/focus_period_navigator.dart';
 import 'package:streak/features/focus/widgets/focus_dashboard_header.dart';
 import 'package:streak/features/focus/widgets/focus_dashboard_widgets.dart';
 import 'package:streak/features/focus/widgets/focus_history_dialog.dart';
-import 'package:streak/features/focus/widgets/focus_period_bar.dart';
 import 'package:streak/features/focus/widgets/focus_period_sessions_dialog.dart';
 import 'package:streak/features/focus/widgets/focus_session_edit_dialog.dart';
 import 'package:streak/features/focus/widgets/focus_pill.dart';
@@ -27,6 +27,7 @@ import 'package:streak/features/focus/widgets/focus_range_bars.dart';
 import 'package:streak/features/focus/widgets/focus_setup_dialog.dart';
 import 'package:streak/features/focus/widgets/focus_tab_bar.dart';
 import 'package:streak/features/focus/widgets/focus_time_of_day_card.dart';
+import 'package:streak/features/focus/widgets/focus_timeframe_bar.dart';
 import 'package:streak/features/focus/widgets/focus_weekday_averages_card.dart';
 import 'package:streak/features/habits/state/habits_controller.dart';
 import 'package:streak/features/settings/state/settings_controller.dart';
@@ -45,8 +46,10 @@ class FocusDashboardPage extends StatefulWidget {
 
 class _FocusDashboardPageState extends State<FocusDashboardPage> {
   int _currentTab = 0; // 0 = Today, 1 = Analytics, 2 = Labels
-  FocusRange _range = FocusRange.week;
-  int _offset = 0;
+  FocusTimeframeSelection _focusChartTimeframe =
+      const FocusTimeframeSelection(timeframe: FocusTimeframe.week, offset: 0);
+  FocusTimeframeSelection _row3Timeframe =
+      const FocusTimeframeSelection(timeframe: FocusTimeframe.month, offset: 0);
   int _labelPeriodIndex = 0; // 0 = Week, 1 = Month, 2 = All time
   int _labelPeriodOffset = 0;
 
@@ -327,10 +330,18 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
 
     final stats = FocusStats.compute(
       sessions: focus.sessions,
-      range: _range,
-      offset: _offset,
+      range: FocusRange.week,
       now: today,
       weekStart: settings.weekStart,
+    );
+
+    final chartStats = FocusStats.compute(
+      sessions: focus.sessions,
+      timeframe: _focusChartTimeframe.timeframe,
+      offset: _focusChartTimeframe.offset,
+      now: today,
+      weekStart: settings.weekStart,
+      oldestSession: focus.firstSessionDate,
     );
 
     final defaultDailyGoal = settings.focusDailyGoal;
@@ -398,6 +409,7 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
                       context: context,
                       focus: focus,
                       stats: stats,
+                      chartStats: chartStats,
                       currentWeeklyHours: currentWeeklyHours,
                       settings: settings,
                     )
@@ -810,6 +822,7 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
     required BuildContext context,
     required FocusController focus,
     required FocusStats stats,
+    required FocusStats chartStats,
     required int currentWeeklyHours,
     required SettingsController settings,
   }) {
@@ -849,7 +862,7 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
           accent: _lockInBright,
         );
 
-        // Row 2: Focus Time Range Chart — flat container (no StatCard wrapper)
+        // Row 2: Focus Time Range Chart
         final focusChartCard = Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
@@ -859,45 +872,27 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      context.l10n.focus_focus_time,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w800),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Segmented(
-                    options: [
-                      context.l10n.week,
-                      context.l10n.month,
-                      context.l10n.year,
-                    ],
-                    index: FocusRange.values.indexOf(_range),
-                    onChanged: (index) => setState(() {
-                      _range = FocusRange.values[index];
-                      _offset = 0;
-                    }),
-                  ),
-                ],
+              Text(
+                context.l10n.focus_focus_time,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
-              const SizedBox(height: 14),
-              FocusPeriodBar(
-                range: _range,
-                offset: _offset,
-                stats: stats,
+              const SizedBox(height: 12),
+              FocusTimeframeBar(
+                selection: _focusChartTimeframe,
+                onChanged: (val) => setState(() => _focusChartTimeframe = val),
                 accent: _lockInBright,
-                onOffset: (value) => setState(() => _offset = value),
+                oldestSession: focus.firstSessionDate,
+                weekStart: settings.weekStart,
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               FocusRangeBars(
-                stats: stats,
-                range: _range,
+                stats: chartStats,
+                timeframe: _focusChartTimeframe.timeframe,
                 color: _lockInBright,
                 onBarTap: (start, end, title) => showPeriodSessionsDialog(
                   context: context,
@@ -912,17 +907,34 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
           ),
         );
 
-        // Row 3: Day of week and Time of day
+        // Row 3: Day of week and Time of day with shared timeframe selector
+        final row3SharedBar = Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: FocusTimeframeBar(
+            selection: _row3Timeframe,
+            onChanged: (val) => setState(() => _row3Timeframe = val),
+            accent: _lockInBright,
+            oldestSession: focus.firstSessionDate,
+            weekStart: settings.weekStart,
+          ),
+        );
+
         final weekdayCard = FocusWeekdayAveragesCard(
           focus: focus,
           weekStart: settings.weekStart,
           accent: _lockInBright,
+          selection: _row3Timeframe,
         );
 
         final timeOfDayCard = FocusTimeOfDayCard(
           focus: focus,
           weekStart: settings.weekStart,
           accent: _lockInBright,
+          selection: _row3Timeframe,
         );
 
         // Row 4: Focused on (by label)
@@ -1106,7 +1118,9 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
             ),
             const SizedBox(height: 16),
 
-            // Row 3: Day of week and Time of day
+            // Row 3: Day of week and Time of day with shared timeframe selector
+            row3SharedBar,
+            const SizedBox(height: 12),
             if (isWide)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

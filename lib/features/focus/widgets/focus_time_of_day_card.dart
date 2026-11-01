@@ -4,6 +4,7 @@ import 'package:streak/app/theme/app_tokens.dart';
 import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_period_navigator.dart';
 import 'package:streak/features/settings/widgets/settings_rows.dart';
@@ -14,11 +15,58 @@ class FocusTimeOfDayCard extends StatefulWidget {
     required this.focus,
     this.weekStart = 1,
     required this.accent,
+    this.selection,
   });
 
   final FocusController focus;
   final int weekStart;
   final Color accent;
+  final FocusTimeframeSelection? selection;
+
+  static ({
+    int morningSec,
+    int afternoonSec,
+    int eveningSec,
+    int nightSec,
+    int totalSec,
+  }) computeBreakdown({
+    required List<FocusSession> sessions,
+    required DateTime start,
+    required DateTime end,
+  }) {
+    var morning = 0;
+    var afternoon = 0;
+    var evening = 0;
+    var night = 0;
+
+    for (final session in sessions) {
+      for (final slice in session.slices()) {
+        final dt = slice.countedOn.atMidnight;
+        if (dt.isBefore(start) || !dt.isBefore(end)) continue;
+
+        final hour = slice.startedAt.toLocal().hour;
+        final sec = slice.seconds;
+
+        if (hour >= 4 && hour < 11) {
+          morning += sec;
+        } else if (hour >= 11 && hour < 17) {
+          afternoon += sec;
+        } else if (hour >= 17 && hour < 22) {
+          evening += sec;
+        } else {
+          night += sec;
+        }
+      }
+    }
+
+    return (
+      morningSec: morning,
+      afternoonSec: afternoon,
+      eveningSec: evening,
+      nightSec: night,
+      totalSec: morning + afternoon + evening + night,
+    );
+  }
 
   @override
   State<FocusTimeOfDayCard> createState() => _FocusTimeOfDayCardState();
@@ -32,16 +80,38 @@ class _FocusTimeOfDayCardState extends State<FocusTimeOfDayCard> {
   Widget build(BuildContext context) {
     final scheme = context.colors;
     final now = AppClock.now();
-    final periodName = _periodIndex == 0
-        ? 'week'
-        : (_periodIndex == 1 ? 'month' : 'all_time');
 
-    final breakdown = widget.focus.timeOfDayBreakdown(
-      period: periodName,
-      offset: _offset,
-      now: now,
-      weekStart: widget.weekStart,
-    );
+    final ({
+      int morningSec,
+      int afternoonSec,
+      int eveningSec,
+      int nightSec,
+      int totalSec,
+    }) breakdown;
+
+    if (widget.selection != null) {
+      final range = widget.selection!.dateRange(
+        now: now,
+        weekStart: widget.weekStart,
+        oldestSession: widget.focus.firstSessionDate,
+      );
+      breakdown = FocusTimeOfDayCard.computeBreakdown(
+        sessions: widget.focus.sessions,
+        start: range.start,
+        end: range.end,
+      );
+    } else {
+      final periodName = _periodIndex == 0
+          ? 'week'
+          : (_periodIndex == 1 ? 'month' : 'all_time');
+
+      breakdown = widget.focus.timeOfDayBreakdown(
+        period: periodName,
+        offset: _offset,
+        now: now,
+        weekStart: widget.weekStart,
+      );
+    }
 
     final total = breakdown.totalSec;
     final morningPct = total > 0 ? breakdown.morningSec / total : 0.0;
@@ -110,6 +180,38 @@ class _FocusTimeOfDayCardState extends State<FocusTimeOfDayCard> {
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
+              if (widget.selection != null) {
+                return Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        LucideIcons.clock,
+                        color: Color(0xFF10B981),
+                        size: 18,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        context.l10n.focus_time_of_day_breakdown,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }
+
               final title = Row(
                 children: [
                   Container(
@@ -195,11 +297,7 @@ class _FocusTimeOfDayCardState extends State<FocusTimeOfDayCard> {
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Center(
                 child: Text(
-                  _periodIndex == 0
-                      ? context.l10n.focus_no_focus_week
-                      : (_periodIndex == 1
-                          ? context.l10n.focus_no_focus_month
-                          : context.l10n.focus_no_sessions_title),
+                  context.l10n.focus_no_sessions_title,
                   style: TextStyle(
                     fontSize: 13,
                     color: context.tokens.muted,
