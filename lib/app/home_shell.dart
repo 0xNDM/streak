@@ -265,6 +265,7 @@ class _HomeShellState extends State<HomeShell>
       habits.refresh().then((_) => HomeWidgetService.sync(habits.asMap));
       context.read<TodosController>().refresh();
       drainFocusActions();
+      unawaited(context.read<FocusController>().checkPauseTimeout());
       context.read<SettingsController>().runAutoBackup();
       _waitForNextDay();
     }

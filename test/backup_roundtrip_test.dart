@@ -61,7 +61,7 @@ Future<void> _seedEverything(int count) async {
         id: 'f$i',
         habitId: 'h${i % count}',
         targetMinutes: 25,
-        seconds: 1500 + i,
+        pauseSeconds: 0,
         completed: true,
         startedAt: AppClock.now().subtract(Duration(days: i)),
         endedAt: AppClock.now()

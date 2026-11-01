@@ -102,7 +102,7 @@ void main() {
         id: 'done-run',
         habitId: 'h1',
         targetMinutes: 25,
-        seconds: 1500,
+        pauseSeconds: 0,
         completed: true,
         startedAt: ended.subtract(const Duration(minutes: 25)),
         endedAt: ended,
@@ -143,7 +143,7 @@ void main() {
           id: 'editable',
           habitId: 'read',
           targetMinutes: 25,
-          seconds: seconds,
+          pauseSeconds: 0,
           completed: true,
           startedAt: endedAt.subtract(Duration(seconds: seconds)),
           endedAt: endedAt,
@@ -461,7 +461,7 @@ void main() {
         id: 'recent-1',
         habitId: '',
         targetMinutes: 25,
-        seconds: 1500,
+        pauseSeconds: 0,
         completed: true,
         startedAt: now.subtract(const Duration(hours: 3)),
         endedAt: now.subtract(const Duration(hours: 2, minutes: 35)),
@@ -471,7 +471,7 @@ void main() {
         id: 'old-1',
         habitId: '',
         targetMinutes: 25,
-        seconds: 1500,
+        pauseSeconds: 0,
         completed: true,
         startedAt: now.subtract(const Duration(hours: 15)),
         endedAt: now.subtract(const Duration(hours: 14, minutes: 35)),
@@ -493,7 +493,7 @@ void main() {
         id: 'wall-clock-1',
         habitId: '',
         targetMinutes: 120,
-        seconds: 7200, // 2 hours focus in 3 hours span
+        pauseSeconds: 3600, // 1 hour pause in 3 hours span
         completed: true,
         startedAt: start,
         endedAt: end,
@@ -501,8 +501,231 @@ void main() {
 
       expect(session.spanSeconds, 10800); // 3 hours
       expect(session.pauseSeconds, 3600); // 1 hour pause
+      expect(session.seconds, 7200); // 2 hours focus
       expect(session.hasPauses, isTrue);
       expect(session.intensityPercent, 67); // 7200 / 10800 = 66.67% -> 67%
+    });
+  });
+
+  group('schema 3 and 30-minute pause auto-end', () {
+    test('schema-3 map round trip contains pauseSeconds and schema 3, and contains no seconds key', () {
+      final start = DateTime(2026, 11, 1, 10, 0);
+      final end = DateTime(2026, 11, 1, 11, 0);
+      final session = FocusSession(
+        id: 's3-test',
+        habitId: 'habit-s3',
+        targetMinutes: 45,
+        pauseSeconds: 900,
+        completed: true,
+        startedAt: start,
+        endedAt: end,
+        counted: true,
+        labelIds: const ['deep-work'],
+      );
+
+      final map = session.toMap();
+      expect(map['schema'], 3);
+      expect(map['pauseSeconds'], 900);
+      expect(map.containsKey('seconds'), isFalse);
+      expect(map['id'], 's3-test');
+      expect(map['habitId'], 'habit-s3');
+      expect(map['targetMinutes'], 45);
+      expect(map['completed'], isTrue);
+      expect(map['counted'], isTrue);
+      expect(map['labelIds'], ['deep-work']);
+
+      final restored = FocusSession.fromMap(map);
+      expect(restored.schema, 3);
+      expect(restored.pauseSeconds, 900);
+      expect(restored.spanSeconds, 3600);
+      expect(restored.seconds, 2700);
+      expect(restored.minutes, 45);
+      expect(restored.id, 's3-test');
+      expect(restored.habitId, 'habit-s3');
+      expect(restored.completed, isTrue);
+      expect(restored.counted, isTrue);
+      expect(restored.labelIds, ['deep-work']);
+    });
+
+    test('legacy schema-2 map without pauseSeconds derives pause from span - seconds', () {
+      final start = DateTime(2026, 10, 26, 8, 30);
+      final end = DateTime(2026, 10, 26, 10, 30);
+      final legacyMap = {
+        'id': 'legacy-v2',
+        'habitId': 'h-legacy',
+        'targetMinutes': 120,
+        'seconds': 6000,
+        'completed': true,
+        'startedAt': start.toIso8601String(),
+        'endedAt': end.toIso8601String(),
+        'schema': 2,
+        'labelIds': ['l1'],
+      };
+
+      final restored = FocusSession.fromMap(legacyMap);
+      expect(restored.spanSeconds, 7200);
+      expect(restored.pauseSeconds, 1200);
+      expect(restored.seconds, 6000);
+      expect(restored.schema, 2);
+
+      final v3Map = restored.toMap();
+      expect(v3Map['schema'], 3);
+      expect(v3Map['pauseSeconds'], 1200);
+      expect(v3Map.containsKey('seconds'), isFalse);
+    });
+
+    test('derived focus, pause, intensity calculate correctly with boundaries', () {
+      final start = DateTime(2026, 11, 1, 14, 0);
+      final end = DateTime(2026, 11, 1, 15, 0);
+      final session = FocusSession(
+        id: 'derived-1',
+        habitId: 'h1',
+        targetMinutes: 50,
+        pauseSeconds: 600,
+        completed: true,
+        startedAt: start,
+        endedAt: end,
+      );
+
+      expect(session.spanSeconds, 3600);
+      expect(session.pauseSeconds, 600);
+      expect(session.seconds, 3000);
+      expect(session.minutes, 50);
+      expect(session.hasPauses, isTrue);
+      expect(session.intensityPercent, 83);
+
+      final overPaused = FocusSession(
+        id: 'derived-2',
+        habitId: 'h1',
+        targetMinutes: 25,
+        pauseSeconds: 5000,
+        completed: false,
+        startedAt: start,
+        endedAt: end,
+      );
+      expect(overPaused.seconds, 0);
+      expect(overPaused.intensityPercent, 0);
+
+      final negPause = FocusSession(
+        id: 'derived-3',
+        habitId: 'h1',
+        targetMinutes: 60,
+        pauseSeconds: -100,
+        completed: true,
+        startedAt: start,
+        endedAt: end,
+      );
+      expect(negPause.seconds, 3600);
+      expect(negPause.intensityPercent, 100);
+
+      final zeroSpan = FocusSession(
+        id: 'derived-4',
+        habitId: 'h1',
+        targetMinutes: 25,
+        pauseSeconds: 0,
+        completed: false,
+        startedAt: end,
+        endedAt: start,
+      );
+      expect(zeroSpan.spanSeconds, 0);
+      expect(zeroSpan.seconds, 0);
+      expect(zeroSpan.intensityPercent, 100);
+    });
+
+    test('pause arms timer and fires auto-end on exact timeout', () async {
+      final credits = <String>[];
+      final focus = FocusController(pauseTimeout: const Duration(milliseconds: 50));
+      focus.onRoundSaved = (s) async => credits.add(s.id);
+      addTearDown(focus.dispose);
+
+      focus.start(habitId: 'h1', targetMinutes: 25);
+      final pauseTime = DateTime.now().subtract(const Duration(minutes: 5));
+      focus.pause(at: pauseTime);
+      expect(focus.isActive, isTrue);
+      expect(focus.pausedAt, pauseTime);
+
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(focus.isActive, isFalse);
+      expect(focus.pausedAt, isNull);
+      expect(credits.length, 1);
+      final sessions = LocalStore.readFocusSessions();
+      expect(sessions.length, 1);
+      expect(sessions.single.endedAt, pauseTime);
+    });
+
+    test('auto-end uses pause timestamp, excludes timeout interval, preserves earlier pauses, and credits once', () async {
+      final credits = <String>[];
+      final focus = FocusController(pauseTimeout: const Duration(minutes: 30));
+      focus.onRoundSaved = (s) async => credits.add(s.id);
+      addTearDown(focus.dispose);
+
+      final t0 = DateTime(2026, 11, 1, 10, 0);
+      focus.start(habitId: 'coding', targetMinutes: 60);
+
+      final t1 = t0.add(const Duration(minutes: 10));
+      focus.pause(at: t1);
+
+      final t2 = t0.add(const Duration(minutes: 15));
+      focus.resume(at: t2);
+
+      final t3 = t0.add(const Duration(minutes: 25));
+      focus.pause(at: t3);
+      expect(focus.pausedAt, t3);
+
+      final tNow = t3.add(const Duration(minutes: 30));
+      final session = await focus.checkPauseTimeout(now: tNow);
+
+      expect(session, isNotNull);
+      expect(session!.endedAt, t3);
+      expect(session.seconds, 1200);
+      expect(session.spanSeconds, 1500);
+      expect(session.pauseSeconds, 300);
+      expect(credits, [session.id]);
+
+      final duplicate = await focus.checkPauseTimeout(now: tNow.add(const Duration(minutes: 10)));
+      expect(duplicate, isNull);
+      expect(credits.length, 1);
+      expect(focus.isActive, isFalse);
+    });
+
+    test('resuming the session cancels pause timer and clears pausedAt, while app resume catches expired timeout', () async {
+      final focus = FocusController(pauseTimeout: const Duration(minutes: 30));
+      addTearDown(focus.dispose);
+
+      focus.start(habitId: 'writing', targetMinutes: 30);
+      final pausedTime = DateTime.now().subtract(const Duration(minutes: 10));
+      focus.pause(at: pausedTime);
+      expect(focus.pausedAt, pausedTime);
+
+      focus.resume();
+      expect(focus.pausedAt, isNull);
+      expect(focus.isRunning, isTrue);
+
+      final secondPause = DateTime.now().subtract(const Duration(minutes: 35));
+      focus.pause(at: secondPause);
+      expect(focus.pausedAt, secondPause);
+
+      final autoEnded = await focus.checkPauseTimeout(now: DateTime.now());
+      expect(autoEnded, isNotNull);
+      expect(autoEnded!.endedAt, secondPause);
+      expect(focus.isActive, isFalse);
+    });
+
+    test('no auto-end for paused break phases', () async {
+      final focus = FocusController(pauseTimeout: const Duration(milliseconds: 50));
+      addTearDown(focus.dispose);
+
+      focus.start(habitId: 'read', targetMinutes: 25, breakMinutes: 5);
+      focus.continueNow();
+      expect(focus.isBreak, isTrue);
+
+      focus.pause();
+      final result = await focus.checkPauseTimeout(
+        now: DateTime.now().add(const Duration(hours: 1)),
+      );
+      expect(result, isNull);
+      expect(focus.isActive, isTrue);
     });
   });
 }

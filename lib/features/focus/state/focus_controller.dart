@@ -22,12 +22,13 @@ class FocusTask {
 }
 
 class FocusController extends ChangeNotifier {
-  FocusController() {
+  FocusController({this.pauseTimeout = const Duration(minutes: 30)}) {
     _sessions = LocalStore.readFocusSessions();
     _labels = LocalStore.readFocusLabels();
     _recoveryMap = LocalStore.settingMap('focusActive');
   }
 
+  final Duration pauseTimeout;
   final ValueNotifier<int> completedTick = ValueNotifier(0);
   bool _celebrated = false;
   Map<String, dynamic>? _recoveryMap;
@@ -50,6 +51,7 @@ class FocusController extends ChangeNotifier {
         'since': _since?.toUtc().toIso8601String() ?? '',
         'startedAt': _startedAt?.toUtc().toIso8601String() ?? '',
         'lastSeen': _lastSeen?.toUtc().toIso8601String() ?? '',
+        'pausedAt': _pausedAt?.toUtc().toIso8601String() ?? '',
         'runId': _runId,
         'open': _open,
         'completed': _isCompleted,
@@ -83,6 +85,9 @@ class FocusController extends ChangeNotifier {
   DateTime? _since;
   DateTime? _lastSeen;
   DateTime? _startedAt;
+  DateTime? _pausedAt;
+  Timer? _pauseTimer;
+  bool _isAutoEnding = false;
   String _runId = '';
   Timer? _ticker;
   Timer? _heartbeat;
@@ -93,6 +98,7 @@ class FocusController extends ChangeNotifier {
 
   bool get isCompleted => _isCompleted;
   FocusSession? get savedCompletedSession => _savedCompletedSession;
+  DateTime? get pausedAt => _pausedAt;
 
   int get revision => _revision;
 
@@ -164,6 +170,10 @@ class FocusController extends ChangeNotifier {
         (DateTime.tryParse(lastSeenRaw)?.toLocal()) ??
             since ??
             DateTime.now();
+    final pausedAtRaw = (map['pausedAt'] ?? '').toString();
+    final pausedAt = pausedAtRaw.isEmpty
+        ? null
+        : DateTime.tryParse(pausedAtRaw)?.toLocal();
     var seconds = accumulated;
     if (since != null) seconds += lastSeen.difference(since).inSeconds;
     if (target > 0) seconds = seconds.clamp(0, target * 60);
@@ -180,18 +190,21 @@ class FocusController extends ChangeNotifier {
         ? List<String>.from(map['labelIds'] as List)
         : const <String>[];
     final completed = target > 0 && seconds >= target * 60;
-    final initialStart = _startedAt ?? lastSeen.subtract(Duration(seconds: seconds));
-    final validStart = initialStart.isAfter(lastSeen)
-        ? lastSeen.subtract(Duration(seconds: seconds))
+    final endedAt = pausedAt ?? lastSeen;
+    final initialStart = _startedAt ?? endedAt.subtract(Duration(seconds: seconds));
+    final validStart = initialStart.isAfter(endedAt)
+        ? endedAt.subtract(Duration(seconds: seconds))
         : initialStart;
+    final span = endedAt.difference(validStart).inSeconds;
+    final pauseSeconds = span > seconds ? span - seconds : 0;
     final session = FocusSession(
       id: runId,
       habitId: (map['habitId'] ?? '').toString(),
       targetMinutes: focusMinutes,
-      seconds: seconds,
+      pauseSeconds: pauseSeconds,
       completed: completed,
       startedAt: validStart,
-      endedAt: lastSeen,
+      endedAt: endedAt,
       labelIds: labelIds,
     );
     await LocalStore.writeFocusSession(session);
@@ -222,9 +235,12 @@ class FocusController extends ChangeNotifier {
   }) async {
     final old = _sessionById(id);
     if (old == null || seconds <= 0 || !canEditSession(old)) return null;
+    final newStartedAt = old.endedAt.subtract(Duration(seconds: seconds));
+    final span = old.endedAt.difference(newStartedAt).inSeconds;
+    final pauseSeconds = span > seconds ? span - seconds : 0;
     final updated = old.copyWith(
-      seconds: seconds,
-      startedAt: old.endedAt.subtract(Duration(seconds: seconds)),
+      pauseSeconds: pauseSeconds,
+      startedAt: newStartedAt,
       labelIds: labelIds,
       counted: seconds == old.seconds ? old.counted : false,
     );
@@ -272,11 +288,14 @@ class FocusController extends ChangeNotifier {
     List<String> labelIds = const [],
   }) async {
     final ended = endedAt ?? startedAt.add(Duration(minutes: minutes));
+    final focusSeconds = minutes * 60;
+    final span = ended.difference(startedAt).inSeconds;
+    final pauseSeconds = span > focusSeconds ? span - focusSeconds : 0;
     final session = FocusSession(
       id: const Uuid().v4(),
       habitId: habitId,
       targetMinutes: minutes,
-      seconds: minutes * 60,
+      pauseSeconds: pauseSeconds,
       completed: true,
       startedAt: startedAt,
       endedAt: ended,
@@ -355,6 +374,8 @@ class FocusController extends ChangeNotifier {
     int breakMinutes = 0,
     List<String> labelIds = const [],
   }) {
+    _cancelPauseTimer();
+    _pausedAt = null;
     _habitId = habitId;
     _labelIds = List<String>.from(labelIds);
     _targetMinutes = targetMinutes;
@@ -380,14 +401,31 @@ class FocusController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _armPauseTimer() {
+    _cancelPauseTimer();
+    if (!_isBreak && _open) {
+      _pauseTimer = Timer(pauseTimeout, () {
+        unawaited(checkPauseTimeout());
+      });
+    }
+  }
+
+  void _cancelPauseTimer() {
+    _pauseTimer?.cancel();
+    _pauseTimer = null;
+  }
+
   void pause({DateTime? at}) {
     unawaited(FocusAudio.stopAlert());
     if (_since == null) return;
-    _accumulated = elapsedAt(at ?? DateTime.now());
+    final pauseTime = at ?? DateTime.now();
+    _accumulated = elapsedAt(pauseTime);
     _since = null;
-    _lastSeen = at ?? DateTime.now();
+    _lastSeen = pauseTime;
+    _pausedAt = pauseTime;
     _stopTicker();
     _stopHeartbeat();
+    _armPauseTimer();
     _persist();
     _sync();
     notifyListeners();
@@ -397,6 +435,8 @@ class FocusController extends ChangeNotifier {
 
   void resume({DateTime? at}) {
     if (_since != null) return;
+    _cancelPauseTimer();
+    _pausedAt = null;
     _since = at ?? DateTime.now();
     _lastSeen = _since;
     _startTicker();
@@ -417,6 +457,8 @@ class FocusController extends ChangeNotifier {
   }
 
   void reset() {
+    _cancelPauseTimer();
+    _pausedAt = null;
     _awaiting = false;
     _switchIn = 0;
     _isCompleted = false;
@@ -512,6 +554,8 @@ class FocusController extends ChangeNotifier {
   }
 
   Future<void> _clearActive() async {
+    _cancelPauseTimer();
+    _pausedAt = null;
     _stopTicker();
     _stopHeartbeat();
     _awaiting = false;
@@ -540,7 +584,65 @@ class FocusController extends ChangeNotifier {
     await LocalStore.writeSetting('focusActive', <String, dynamic>{});
   }
 
+  Future<FocusSession?> checkPauseTimeout({DateTime? now}) async {
+    if (_isAutoEnding) return null;
+    final pausedAt = _pausedAt;
+    if (!_open || _isCompleted || _isBreak || _since != null || pausedAt == null) {
+      return null;
+    }
+    final current = now ?? DateTime.now();
+    if (current.difference(pausedAt) < pauseTimeout) {
+      return null;
+    }
+
+    _isAutoEnding = true;
+    try {
+      _cancelPauseTimer();
+      final endedAt = pausedAt;
+      final seconds = _accumulated;
+      final habitId = _habitId;
+      final target = _focusMinutes;
+      final runId = _runId;
+      final labelIds = [..._labelIds];
+      final completed = target > 0 && seconds >= targetSeconds;
+
+      if (seconds < 30 || runId.isEmpty) {
+        await _clearActive();
+        notifyListeners();
+        return null;
+      }
+
+      final initialStart = _startedAt ?? endedAt.subtract(Duration(seconds: seconds));
+      final validStart = initialStart.isAfter(endedAt)
+          ? endedAt.subtract(Duration(seconds: seconds))
+          : initialStart;
+      final span = endedAt.difference(validStart).inSeconds;
+      final pauseSeconds = span > seconds ? span - seconds : 0;
+
+      final session = FocusSession(
+        id: runId,
+        habitId: habitId,
+        targetMinutes: target,
+        pauseSeconds: pauseSeconds,
+        completed: completed,
+        startedAt: validStart,
+        endedAt: endedAt,
+        labelIds: labelIds,
+      );
+
+      await _keep(session);
+      await _handOff(session);
+      await _clearActive();
+      notifyListeners();
+      return session;
+    } finally {
+      _isAutoEnding = false;
+    }
+  }
+
   Future<FocusSession?> stop({required bool completed, DateTime? at}) async {
+    _cancelPauseTimer();
+    _pausedAt = null;
     if (_isCompleted) return finishCompleted();
     final endedAt = at ?? DateTime.now();
     final dropped = isPomodoro &&
@@ -562,11 +664,13 @@ class FocusController extends ChangeNotifier {
     final validStart = initialStart.isAfter(endedAt)
         ? endedAt.subtract(Duration(seconds: seconds))
         : initialStart;
+    final span = endedAt.difference(validStart).inSeconds;
+    final pauseSeconds = span > seconds ? span - seconds : 0;
     final session = FocusSession(
       id: runId,
       habitId: habitId,
       targetMinutes: target,
-      seconds: seconds,
+      pauseSeconds: pauseSeconds,
       completed: completed,
       startedAt: validStart,
       endedAt: endedAt,
@@ -586,6 +690,8 @@ class FocusController extends ChangeNotifier {
   }
 
   Future<void> _finishNaturally() async {
+    _cancelPauseTimer();
+    _pausedAt = null;
     _stopTicker();
     _stopHeartbeat();
     _awaiting = false;
@@ -596,11 +702,13 @@ class FocusController extends ChangeNotifier {
     final validStart = initialStart.isAfter(endedAt)
         ? endedAt.subtract(Duration(seconds: seconds))
         : initialStart;
+    final span = endedAt.difference(validStart).inSeconds;
+    final pauseSeconds = span > seconds ? span - seconds : 0;
     final session = FocusSession(
       id: _runId.isEmpty ? const Uuid().v4() : _runId,
       habitId: _habitId,
       targetMinutes: _focusMinutes,
-      seconds: seconds,
+      pauseSeconds: pauseSeconds,
       completed: true,
       startedAt: validStart,
       endedAt: endedAt,
@@ -631,21 +739,26 @@ class FocusController extends ChangeNotifier {
   }
 
   void _advancePhase() {
+    _cancelPauseTimer();
+    _pausedAt = null;
     final endedAt = _lastSeen = DateTime.now();
     if (!_isBreak) {
       final seconds = elapsedAt(endedAt);
       if (seconds >= 30) {
+        final start = (_startedAt != null && !_startedAt!.isAfter(endedAt))
+            ? _startedAt!
+            : endedAt.subtract(Duration(seconds: seconds));
+        final span = endedAt.difference(start).inSeconds;
+        final pauseSeconds = span > seconds ? span - seconds : 0;
         unawaited(
           _saveRound(
             FocusSession(
               id: _runId.isEmpty ? const Uuid().v4() : _runId,
               habitId: _habitId,
               targetMinutes: _focusMinutes,
-              seconds: seconds,
+              pauseSeconds: pauseSeconds,
               completed: true,
-              startedAt: (_startedAt != null && !_startedAt!.isAfter(endedAt))
-                  ? _startedAt!
-                  : endedAt.subtract(Duration(seconds: seconds)),
+              startedAt: start,
               endedAt: endedAt,
               labelIds: [..._labelIds],
             ),
@@ -1438,6 +1551,7 @@ class FocusController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelPauseTimer();
     _stopTicker();
     _stopHeartbeat();
     super.dispose();

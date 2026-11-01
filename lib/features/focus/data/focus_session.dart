@@ -5,19 +5,19 @@ class FocusSession {
     required this.id,
     required this.habitId,
     required this.targetMinutes,
-    required this.seconds,
+    required this.pauseSeconds,
     required this.completed,
     required this.startedAt,
     required this.endedAt,
     this.counted = false,
     List<String> labelIds = const [],
-    this.schema = 2,
+    this.schema = 3,
   }) : labelIds = List.unmodifiable(labelIds.where((id) => id.isNotEmpty));
 
   final String id;
   final String habitId;
   final int targetMinutes;
-  final int seconds;
+  final int pauseSeconds;
   final bool completed;
   final DateTime startedAt;
   final DateTime endedAt;
@@ -25,10 +25,21 @@ class FocusSession {
   final List<String> labelIds;
   final int schema;
 
+  int get spanSeconds {
+    final diff = endedAt.difference(startedAt).inSeconds;
+    return diff > 0 ? diff : 0;
+  }
+
+  int get seconds {
+    final span = spanSeconds;
+    if (span <= 0) return 0;
+    final safePause = pauseSeconds < 0 ? 0 : pauseSeconds;
+    final rawFocus = span - safePause;
+    return rawFocus.clamp(0, span);
+  }
+
   int get minutes => seconds ~/ 60;
 
-  int get spanSeconds => endedAt.difference(startedAt).inSeconds;
-  int get pauseSeconds => spanSeconds > seconds ? spanSeconds - seconds : 0;
   bool get hasPauses => pauseSeconds >= 60;
   int get intensityPercent {
     if (spanSeconds <= 0) return 100;
@@ -60,7 +71,6 @@ class FocusSession {
           pieces.length + 1,
           start,
           end,
-          take,
           last: left <= 0,
         ),
       );
@@ -76,15 +86,14 @@ class FocusSession {
   FocusSession _pieceOf(
     int index,
     DateTime start,
-    DateTime end,
-    int span, {
+    DateTime end, {
     required bool last,
   }) =>
       FocusSession(
         id: index == 1 ? id : '$id-$index',
         habitId: habitId,
         targetMinutes: targetMinutes,
-        seconds: span,
+        pauseSeconds: 0,
         completed: completed && last,
         startedAt: start,
         endedAt: end,
@@ -97,7 +106,7 @@ class FocusSession {
         id: id,
         habitId: habitId,
         targetMinutes: targetMinutes,
-        seconds: seconds,
+        pauseSeconds: pauseSeconds,
         completed: completed,
         startedAt: startedAt,
         endedAt: endedAt,
@@ -110,35 +119,36 @@ class FocusSession {
     String? id,
     String? habitId,
     int? targetMinutes,
-    int? seconds,
+    int? pauseSeconds,
     bool? completed,
     DateTime? startedAt,
     DateTime? endedAt,
     bool? counted,
     List<String>? labelIds,
+    int? schema,
   }) =>
       FocusSession(
         id: id ?? this.id,
         habitId: habitId ?? this.habitId,
         targetMinutes: targetMinutes ?? this.targetMinutes,
-        seconds: seconds ?? this.seconds,
+        pauseSeconds: pauseSeconds ?? this.pauseSeconds,
         completed: completed ?? this.completed,
         startedAt: startedAt ?? this.startedAt,
         endedAt: endedAt ?? this.endedAt,
         counted: counted ?? this.counted,
         labelIds: labelIds ?? this.labelIds,
-        schema: schema,
+        schema: schema ?? this.schema,
       );
 
   Map<String, dynamic> toMap() => {
         'id': id,
         'habitId': habitId,
         'targetMinutes': targetMinutes,
-        'seconds': seconds,
+        'pauseSeconds': pauseSeconds,
         'completed': completed,
         'startedAt': startedAt.toIso8601String(),
         'endedAt': endedAt.toIso8601String(),
-        'schema': 2,
+        'schema': 3,
         if (counted) 'counted': true,
         if (labelIds.isNotEmpty) 'labelIds': labelIds,
       };
@@ -146,9 +156,17 @@ class FocusSession {
   factory FocusSession.fromMap(Map<String, dynamic> map) {
     final startedAt = DateTime.tryParse((map['startedAt'] ?? '') as String) ??
         DateTime.now();
-    final seconds = ((map['seconds'] ?? 0) as num).toInt();
+    final rawPause = map['pauseSeconds'];
+    final legacySeconds = ((map['seconds'] ?? 0) as num).toInt();
     final endedAt = DateTime.tryParse((map['endedAt'] ?? '') as String) ??
-        startedAt.add(Duration(seconds: seconds));
+        (rawPause != null
+            ? startedAt
+            : startedAt.add(Duration(seconds: legacySeconds)));
+    final span = endedAt.difference(startedAt).inSeconds;
+    final pauseSeconds = rawPause != null
+        ? (rawPause as num).toInt()
+        : (span > legacySeconds ? span - legacySeconds : 0)
+            .clamp(0, span > 0 ? span : 0);
     final rawLabels = map['labelIds'];
     final labelIds = rawLabels is List
         ? rawLabels
@@ -161,12 +179,13 @@ class FocusSession {
       id: map['id'] as String,
       habitId: (map['habitId'] ?? '') as String,
       targetMinutes: ((map['targetMinutes'] ?? 0) as num).toInt(),
-      seconds: seconds,
+      pauseSeconds: pauseSeconds,
       completed: (map['completed'] ?? false) as bool,
       startedAt: startedAt,
       endedAt: endedAt,
       counted: map['counted'] == true,
       labelIds: labelIds,
+      schema: ((map['schema'] ?? 3) as num).toInt(),
     );
   }
 }

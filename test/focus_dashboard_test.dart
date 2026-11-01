@@ -60,7 +60,7 @@ void main() {
       id: 'session-1',
       habitId: '',
       targetMinutes: 25,
-      seconds: 25 * 60,
+      pauseSeconds: 0,
       completed: true,
       startedAt: now.subtract(const Duration(minutes: 30)),
       endedAt: now.subtract(const Duration(minutes: 5)),
@@ -88,7 +88,7 @@ void main() {
       id: 'session-1',
       habitId: '',
       targetMinutes: 45,
-      seconds: 45 * 60,
+      pauseSeconds: 0,
       completed: true,
       startedAt: now.subtract(const Duration(minutes: 45)),
       endedAt: now,
@@ -133,7 +133,7 @@ void main() {
       id: 'db-test-1',
       habitId: 'habit-101',
       targetMinutes: 30,
-      seconds: 1800,
+      pauseSeconds: 0,
       completed: true,
       startedAt: DateTime(2026, 10, 9, 8, 30),
       endedAt: DateTime(2026, 10, 9, 9),
@@ -146,6 +146,7 @@ void main() {
     expect(stored.any((s) => s.id == 'db-test-1'), isTrue);
     final retrieved = stored.firstWhere((s) => s.id == 'db-test-1');
     expect(retrieved.habitId, 'habit-101');
+    expect(retrieved.pauseSeconds, 0);
     expect(retrieved.seconds, 1800);
     expect(retrieved.labelIds, ['coding']);
     expect(retrieved.completed, isTrue);
@@ -158,7 +159,7 @@ void main() {
       id: 'session-to-delete',
       habitId: '',
       targetMinutes: 20,
-      seconds: 1200,
+      pauseSeconds: 0,
       completed: true,
       startedAt: now.subtract(const Duration(minutes: 25)),
       endedAt: now.subtract(const Duration(minutes: 5)),
@@ -202,9 +203,9 @@ void main() {
           id: 'session-many-$i',
           habitId: '',
           targetMinutes: 15,
-          seconds: 15 * 60,
+          pauseSeconds: 0,
           completed: true,
-          startedAt: now.subtract(Duration(minutes: 10 + i * 40)),
+          startedAt: now.subtract(Duration(minutes: 15 + i * 40)),
           endedAt: now.subtract(Duration(minutes: i * 40)),
           labelIds: ['session-$i'],
         ),
@@ -271,7 +272,7 @@ void main() {
       id: 'session-editable',
       habitId: '',
       targetMinutes: 25,
-      seconds: 1500,
+      pauseSeconds: 0,
       completed: true,
       startedAt: now.subtract(const Duration(hours: 2)),
       endedAt: now.subtract(const Duration(hours: 1, minutes: 35)),

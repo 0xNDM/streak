@@ -74,7 +74,7 @@ void main() {
           id: 'night',
           habitId: 'study',
           targetMinutes: seconds ~/ 60,
-          seconds: seconds,
+          pauseSeconds: 0,
           completed: true,
           startedAt: startedAt,
           endedAt: startedAt.add(Duration(seconds: seconds)),

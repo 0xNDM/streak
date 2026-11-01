@@ -14,7 +14,7 @@ FocusSession _session({
       id: '$habitId-${startedAt.toIso8601String()}',
       habitId: habitId,
       targetMinutes: minutes,
-      seconds: minutes * 60,
+      pauseSeconds: 0,
       completed: true,
       startedAt: startedAt,
       endedAt: startedAt.add(Duration(minutes: minutes)),

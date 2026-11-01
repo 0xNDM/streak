@@ -28,7 +28,7 @@ FocusSession _session(DateTime day, int minutes) => FocusSession(
   id: '${day.dayKey}-$minutes',
   habitId: 'h',
   targetMinutes: minutes,
-  seconds: minutes * 60,
+  pauseSeconds: 0,
   completed: true,
   startedAt: day,
   endedAt: day.add(Duration(minutes: minutes)),
