@@ -22,9 +22,41 @@ class MiniTimerChip extends StatelessWidget {
     final focus = context.watch<FocusController>();
     if (!focus.isActive) return const SizedBox.shrink();
 
-    final running = focus.isRunning;
     final accent = context.colors.primary;
-    final ink = running ? accent : context.tokens.warning;
+    final Color ink;
+    final Color bg;
+    final Color borderColor;
+    final IconData icon;
+    final String statusLabel;
+
+    if (focus.isCompleted) {
+      ink = context.tokens.success;
+      bg = context.tokens.success.withValues(alpha: 0.16);
+      borderColor = context.tokens.success.withValues(alpha: 0.55);
+      icon = LucideIcons.circleCheck;
+      statusLabel = context.l10n.note_kind_completed;
+    } else if (!focus.isRunning) {
+      ink = context.tokens.warning;
+      bg = context.tokens.warning.withValues(alpha: 0.16);
+      borderColor = context.tokens.warning.withValues(alpha: 0.55);
+      icon = LucideIcons.pause;
+      statusLabel = context.l10n.focus_paused;
+    } else if (focus.isBreak) {
+      ink = accent;
+      bg = accent.withValues(alpha: 0.16);
+      borderColor = accent.withValues(alpha: 0.55);
+      icon = LucideIcons.coffee;
+      statusLabel = context.l10n.focus_break;
+    } else {
+      ink = accent;
+      bg = accent.withValues(alpha: 0.16);
+      borderColor = accent.withValues(alpha: 0.55);
+      icon = focus.isFlow ? LucideIcons.flame : LucideIcons.timer;
+      statusLabel = focus.isFlow ? 'Flow' : context.l10n.focus_notif_running;
+    }
+
+    final isTimed = focus.targetSeconds > 0;
+    final progress = focus.progress.clamp(0.0, 1.0);
 
     return Padding(
       padding: const EdgeInsets.only(top: 14),
@@ -33,58 +65,175 @@ class MiniTimerChip extends StatelessWidget {
         label: context.l10n.focus_timer,
         child: GestureDetector(
           onTap: () => openFocus(context),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 6 : 10,
-              vertical: compact ? 6 : 8,
-            ),
-            decoration: BoxDecoration(
-              color: running
-                  ? accent.withValues(alpha: 0.12)
-                  : context.colors.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: running
-                    ? accent.withValues(alpha: 0.45)
-                    : context.colors.outlineVariant.withValues(alpha: 0.3),
-              ),
-            ),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
             child: compact
-                ? FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
+                ? _buildCompact(
+                    context: context,
+                    focus: focus,
+                    ink: ink,
+                    bg: bg,
+                    borderColor: borderColor,
+                    icon: icon,
+                    statusLabel: statusLabel,
+                    isTimed: isTimed,
+                    progress: progress,
+                  )
+                : _buildExpanded(
+                    context: context,
+                    focus: focus,
+                    ink: ink,
+                    bg: bg,
+                    borderColor: borderColor,
+                    icon: icon,
+                    statusLabel: statusLabel,
+                    isTimed: isTimed,
+                    progress: progress,
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompact({
+    required BuildContext context,
+    required FocusController focus,
+    required Color ink,
+    required Color bg,
+    required Color borderColor,
+    required IconData icon,
+    required String statusLabel,
+    required bool isTimed,
+    required double progress,
+  }) {
+    return Tooltip(
+      message: '$statusLabel • ${formatDuration(focus.displaySeconds)}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: borderColor,
+            width: 1.5,
+          ),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isTimed)
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      CircularProgressIndicator(
+                        value: progress,
+                        strokeWidth: 2.5,
+                        backgroundColor: ink.withValues(alpha: 0.18),
+                        valueColor: AlwaysStoppedAnimation<Color>(ink),
+                      ),
+                      Icon(icon, size: 12, color: ink),
+                    ],
+                  ),
+                )
+              else
+                Icon(icon, size: 18, color: ink),
+              const SizedBox(height: 5),
+              Text(
+                formatDuration(focus.displaySeconds),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  color: ink,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpanded({
+    required BuildContext context,
+    required FocusController focus,
+    required Color ink,
+    required Color bg,
+    required Color borderColor,
+    required IconData icon,
+    required String statusLabel,
+    required bool isTimed,
+    required double progress,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: borderColor,
+          width: 1.5,
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 17, color: ink),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
                       formatDuration(focus.displaySeconds),
-                      textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 15.0,
+                        fontWeight: FontWeight.w800,
                         color: ink,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                  )
-                : Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        running ? LucideIcons.timer : LucideIcons.pause,
-                        size: 14,
-                        color: ink,
+                    const SizedBox(height: 1),
+                    Text(
+                      statusLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.0,
+                        fontWeight: FontWeight.w600,
+                        color: ink.withValues(alpha: 0.85),
+                        letterSpacing: 0.2,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        formatDuration(focus.displaySeconds),
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: ink,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-        ),
+          if (isTimed) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 4,
+                backgroundColor: ink.withValues(alpha: 0.18),
+                valueColor: AlwaysStoppedAnimation<Color>(ink),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
