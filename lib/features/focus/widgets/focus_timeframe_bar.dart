@@ -144,9 +144,18 @@ class _FocusTimeframeBarState extends State<FocusTimeframeBar> {
     final now = AppClock.now();
     final locale = Localizations.localeOf(context);
 
+    final options = widget.selection.availableOptions(
+      now: now,
+      weekStart: widget.weekStart,
+      oldestSession: widget.oldestSession,
+      locale: locale.toString(),
+    );
+    final hasMultipleOptions = options.length > 1;
+
     final canGoPrevious = widget.selection.canGoPrevious(
       now: now,
       oldestSession: widget.oldestSession,
+      weekStart: widget.weekStart,
     );
     final canGoNext = widget.selection.canGoNext;
 
@@ -157,107 +166,107 @@ class _FocusTimeframeBarState extends State<FocusTimeframeBar> {
       locale: locale.toString(),
     );
 
-    final dropdown = PopupMenuButton<int>(
-      initialValue: widget.selection.offset,
-      tooltip: '',
-      elevation: 6,
-      constraints: const BoxConstraints(maxHeight: 360, maxWidth: 300),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: scheme.outlineVariant.withValues(alpha: 0.2),
-        ),
+    final periodPill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(8),
       ),
-      color: scheme.surface,
-      onSelected: _onOffsetChanged,
-      itemBuilder: (ctx) {
-        final options = widget.selection.availableOptions(
-          now: now,
-          weekStart: widget.weekStart,
-          oldestSession: widget.oldestSession,
-          locale: locale.toString(),
-        );
-        return [
-          for (final opt in options)
-            PopupMenuItem<int>(
-              value: opt.offset,
-              height: 38,
-              child: Row(
-                children: [
-                  if (opt.offset == widget.selection.offset) ...[
-                    Icon(LucideIcons.check, size: 14, color: tint),
-                    const SizedBox(width: 8),
-                  ] else ...[
-                    const SizedBox(width: 22),
-                  ],
-                  Expanded(
-                    child: Text(
-                      opt.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: opt.offset == widget.selection.offset
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                        color: opt.offset == widget.selection.offset
-                            ? tint
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            periodLabel,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: tint,
             ),
-        ];
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              periodLabel,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: tint,
-              ),
-            ),
+          ),
+          if (hasMultipleOptions) ...[
             const SizedBox(width: 4),
             Icon(LucideIcons.chevronDown, size: 14, color: context.tokens.muted),
           ],
-        ),
+        ],
       ),
     );
 
-    final navigator = widget.selection.canNavigate
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _NavArrow(
-                icon: LucideIcons.chevronLeft,
-                tooltip: context.l10n.a11y_previous_week,
-                enabled: canGoPrevious,
-                onTap: canGoPrevious
-                    ? () => _onOffsetChanged(widget.selection.offset - 1)
-                    : null,
+    final dropdown = hasMultipleOptions
+        ? PopupMenuButton<int>(
+            initialValue: widget.selection.offset,
+            tooltip: '',
+            elevation: 6,
+            constraints: const BoxConstraints(maxHeight: 360, maxWidth: 300),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.2),
               ),
-              const SizedBox(width: 6),
-              dropdown,
-              const SizedBox(width: 6),
-              _NavArrow(
-                icon: LucideIcons.chevronRight,
-                tooltip: context.l10n.a11y_next_week,
-                enabled: canGoNext,
-                onTap: canGoNext
-                    ? () => _onOffsetChanged(widget.selection.offset + 1)
-                    : null,
-              ),
+            ),
+            color: scheme.surface,
+            onSelected: _onOffsetChanged,
+            itemBuilder: (ctx) => [
+              for (final opt in options)
+                PopupMenuItem<int>(
+                  value: opt.offset,
+                  height: 38,
+                  child: Row(
+                    children: [
+                      if (opt.offset == widget.selection.offset) ...[
+                        Icon(LucideIcons.check, size: 14, color: tint),
+                        const SizedBox(width: 8),
+                      ] else ...[
+                        const SizedBox(width: 22),
+                      ],
+                      Expanded(
+                        child: Text(
+                          opt.label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: opt.offset == widget.selection.offset
+                                ? FontWeight.w800
+                                : FontWeight.w500,
+                            color: opt.offset == widget.selection.offset
+                                ? tint
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
+            child: periodPill,
           )
+        : periodPill;
+
+    final navigator = widget.selection.canNavigate
+        ? (hasMultipleOptions
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _NavArrow(
+                    icon: LucideIcons.chevronLeft,
+                    tooltip: context.l10n.a11y_previous_week,
+                    enabled: canGoPrevious,
+                    onTap: canGoPrevious
+                        ? () => _onOffsetChanged(widget.selection.offset - 1)
+                        : null,
+                  ),
+                  const SizedBox(width: 6),
+                  dropdown,
+                  const SizedBox(width: 6),
+                  _NavArrow(
+                    icon: LucideIcons.chevronRight,
+                    tooltip: context.l10n.a11y_next_week,
+                    enabled: canGoNext,
+                    onTap: canGoNext
+                        ? () => _onOffsetChanged(widget.selection.offset + 1)
+                        : null,
+                  ),
+                ],
+              )
+            : periodPill)
         : null;
 
     return LayoutBuilder(

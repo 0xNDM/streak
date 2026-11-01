@@ -76,13 +76,48 @@ class _SessionEditDialog extends StatefulWidget {
 class _SessionEditDialogState extends State<_SessionEditDialog> {
   late DateTime _startedAt;
   late final TextEditingController _pauseController;
+  late final TextEditingController _hourController;
+  late final TextEditingController _minuteController;
+  late final FocusNode _hourFocus;
+  late final FocusNode _minuteFocus;
+  late bool _isPm;
   late Set<String> _labelIds;
   int? _pauseMinutes;
+  int _hour12 = 12;
+  int _minute = 0;
 
   @override
   void initState() {
     super.initState();
-    _startedAt = widget.session.startedAt;
+    final initialStart = widget.session.startedAt;
+    _startedAt = initialStart;
+    final h24 = initialStart.hour;
+    _isPm = h24 >= 12;
+    _hour12 = h24 % 12 == 0 ? 12 : h24 % 12;
+    _minute = initialStart.minute;
+    _hourController = TextEditingController(text: '$_hour12');
+    _minuteController = TextEditingController(
+      text: _minute.toString().padLeft(2, '0'),
+    );
+    _hourFocus = FocusNode();
+    _minuteFocus = FocusNode();
+    _hourFocus.addListener(() {
+      if (_hourFocus.hasFocus) {
+        _hourController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _hourController.text.length,
+        );
+      }
+    });
+    _minuteFocus.addListener(() {
+      if (_minuteFocus.hasFocus) {
+        _minuteController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _minuteController.text.length,
+        );
+      }
+    });
+
     _labelIds = widget.session.labelIds.toSet();
     final initialPause = (widget.session.pauseSeconds / 60).round();
     _pauseMinutes = initialPause;
@@ -92,25 +127,50 @@ class _SessionEditDialogState extends State<_SessionEditDialog> {
   @override
   void dispose() {
     _pauseController.dispose();
+    _hourController.dispose();
+    _minuteController.dispose();
+    _hourFocus.dispose();
+    _minuteFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _pickStartTime() async {
-    final picked = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_startedAt),
-    );
-    if (picked != null) {
-      setState(() {
-        _startedAt = DateTime(
-          widget.session.startedAt.year,
-          widget.session.startedAt.month,
-          widget.session.startedAt.day,
-          picked.hour,
-          picked.minute,
-        );
-      });
+  void _onHourChanged(String val) {
+    final parsed = int.tryParse(val.trim());
+    if (parsed != null && parsed >= 1 && parsed <= 12) {
+      _hour12 = parsed;
+      _updateStartedAt();
+      if (val.length == 2 || parsed > 1) {
+        _minuteFocus.requestFocus();
+      }
     }
+  }
+
+  void _onMinuteChanged(String val) {
+    final parsed = int.tryParse(val.trim());
+    if (parsed != null && parsed >= 0 && parsed <= 59) {
+      _minute = parsed;
+      _updateStartedAt();
+    }
+  }
+
+  void _toggleAmPm() {
+    setState(() {
+      _isPm = !_isPm;
+      _updateStartedAt();
+    });
+  }
+
+  void _updateStartedAt() {
+    final h24 = (_hour12 % 12) + (_isPm ? 12 : 0);
+    setState(() {
+      _startedAt = DateTime(
+        widget.session.startedAt.year,
+        widget.session.startedAt.month,
+        widget.session.startedAt.day,
+        h24,
+        _minute,
+      );
+    });
   }
 
   void _onPauseChanged(String value) {
@@ -187,19 +247,98 @@ class _SessionEditDialogState extends State<_SessionEditDialog> {
             Row(
               children: [
                 Expanded(
-                  child: InkWell(
-                    onTap: _pickStartTime,
-                    borderRadius: BorderRadius.circular(8),
-                    child: InputDecorator(
-                      decoration: const InputDecoration(
-                        labelText: 'Start time',
-                        suffixIcon: Icon(Icons.access_time, size: 18),
-                        border: OutlineInputBorder(),
-                      ),
-                      child: Text(
-                        timeFormat.format(_startedAt),
-                        style: const TextStyle(fontSize: 14),
-                      ),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'Start time',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 26,
+                          child: TextField(
+                            controller: _hourController,
+                            focusNode: _hourFocus,
+                            textAlign: TextAlign.center,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(2),
+                            ],
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                              border: InputBorder.none,
+                            ),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            onChanged: _onHourChanged,
+                          ),
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 2),
+                          child: Text(
+                            ':',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 26,
+                          child: TextField(
+                            controller: _minuteController,
+                            focusNode: _minuteFocus,
+                            textAlign: TextAlign.center,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                              LengthLimitingTextInputFormatter(2),
+                            ],
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                              border: InputBorder.none,
+                            ),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            onChanged: _onMinuteChanged,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        InkWell(
+                          onTap: _toggleAmPm,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              _isPm ? 'PM' : 'AM',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

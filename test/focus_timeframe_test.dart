@@ -151,10 +151,51 @@ void main() {
       expect(options.first.offset, 0);
       expect(options.first.label, '2026');
     });
+
+    test('clamps week options to elapsed weeks since oldest session', () {
+      const selection = FocusTimeframeSelection(timeframe: FocusTimeframe.week);
+      // now is 2026-11-01 (Sunday). Oldest session is 2 weeks ago: 2026-10-18
+      final oldest = DateTime(2026, 10, 18);
+      final options = selection.availableOptions(
+        now: now,
+        weekStart: DateTime.monday,
+        oldestSession: oldest,
+      );
+
+      // Current week + previous 2 weeks = 3 options
+      expect(options.length, 3);
+      expect(options.first.offset, 0);
+      expect(options.last.offset, -2);
+    });
+
+    test('clamps month options to elapsed months since oldest session', () {
+      const selection = FocusTimeframeSelection(timeframe: FocusTimeframe.month);
+      // now is 2026-11-01. Oldest session is 2026-09-10 (2 months ago)
+      final oldest = DateTime(2026, 9, 10);
+      final options = selection.availableOptions(
+        now: now,
+        weekStart: 1,
+        oldestSession: oldest,
+      );
+
+      // Nov, Oct, Sep = 3 options
+      expect(options.length, 3);
+      expect(options.first.offset, 0);
+      expect(options.last.offset, -2);
+    });
+
+    test('generates single option for week and month when oldest session is null', () {
+      const weekSel = FocusTimeframeSelection(timeframe: FocusTimeframe.week);
+      expect(weekSel.availableOptions(now: now, weekStart: 1).length, 1);
+
+      const monthSel = FocusTimeframeSelection(timeframe: FocusTimeframe.month);
+      expect(monthSel.availableOptions(now: now, weekStart: 1).length, 1);
+    });
   });
 
   group('FocusTimeframe - Offset boundaries and navigation', () {
     final now = DateTime(2026, 11, 1);
+    final yearAgo = DateTime(2025, 10, 1);
 
     test('asserts when positive offset is passed to const constructor', () {
       expect(
@@ -188,13 +229,19 @@ void main() {
         timeframe: FocusTimeframe.week,
         offset: -51,
       );
-      expect(atLimit.canGoPrevious(now: now), isFalse);
+      expect(
+        atLimit.canGoPrevious(now: now, oldestSession: yearAgo),
+        isFalse,
+      );
 
       const notAtLimit = FocusTimeframeSelection(
         timeframe: FocusTimeframe.week,
         offset: -50,
       );
-      expect(notAtLimit.canGoPrevious(now: now), isTrue);
+      expect(
+        notAtLimit.canGoPrevious(now: now, oldestSession: yearAgo),
+        isTrue,
+      );
     });
 
     test('last30Days and allTime cannot navigate', () {

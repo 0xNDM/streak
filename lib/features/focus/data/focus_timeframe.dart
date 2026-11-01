@@ -63,15 +63,39 @@ class FocusTimeframeSelection {
 
   bool get canGoNext => canNavigate && offset < 0;
 
-  bool canGoPrevious({required DateTime now, DateTime? oldestSession}) =>
-      canNavigate && offset > minOffset(now: now, oldestSession: oldestSession);
+  bool canGoPrevious({
+    required DateTime now,
+    DateTime? oldestSession,
+    int weekStart = 1,
+  }) =>
+      canNavigate &&
+      offset >
+          minOffset(
+            now: now,
+            oldestSession: oldestSession,
+            weekStart: weekStart,
+          );
 
-  int minOffset({required DateTime now, DateTime? oldestSession}) {
+  int minOffset({
+    required DateTime now,
+    DateTime? oldestSession,
+    int weekStart = 1,
+  }) {
     switch (timeframe) {
       case FocusTimeframe.week:
-        return -51; // 52 weeks (0 down to -51)
+        if (oldestSession == null) return 0;
+        final oldestWeekStart = oldestSession.startOfWeek(weekStart).atMidnight;
+        final currentWeekStart = now.startOfWeek(weekStart).atMidnight;
+        if (!oldestWeekStart.isBefore(currentWeekStart)) return 0;
+        final diffDays = currentWeekStart.difference(oldestWeekStart).inDays;
+        final weeks = (diffDays / 7).floor();
+        return -weeks.clamp(0, 51);
       case FocusTimeframe.month:
-        return -11; // 12 months (0 down to -11)
+        if (oldestSession == null) return 0;
+        final months =
+            (now.year - oldestSession.year) * 12 + (now.month - oldestSession.month);
+        if (months <= 0) return 0;
+        return -months.clamp(0, 11);
       case FocusTimeframe.year:
         final oldestYear = oldestSession?.year ?? now.year;
         return oldestYear < now.year ? oldestYear - now.year : 0;
@@ -198,8 +222,13 @@ class FocusTimeframeSelection {
           ),
         ];
       case FocusTimeframe.week:
+        final minWeek = minOffset(
+          now: now,
+          oldestSession: oldestSession,
+          weekStart: weekStart,
+        );
         return [
-          for (var o = 0; o >= -51; o--)
+          for (var o = 0; o >= minWeek; o--)
             FocusTimeframeOption(
               offset: o,
               label: FocusTimeframeSelection(
@@ -214,8 +243,13 @@ class FocusTimeframeSelection {
             ),
         ];
       case FocusTimeframe.month:
+        final minMonth = minOffset(
+          now: now,
+          oldestSession: oldestSession,
+          weekStart: weekStart,
+        );
         return [
-          for (var o = 0; o >= -11; o--)
+          for (var o = 0; o >= minMonth; o--)
             FocusTimeframeOption(
               offset: o,
               label: FocusTimeframeSelection(
@@ -230,10 +264,13 @@ class FocusTimeframeSelection {
             ),
         ];
       case FocusTimeframe.year:
-        final oldestYear = oldestSession?.year ?? now.year;
-        final min = oldestYear < now.year ? oldestYear - now.year : 0;
+        final minYear = minOffset(
+          now: now,
+          oldestSession: oldestSession,
+          weekStart: weekStart,
+        );
         return [
-          for (var o = 0; o >= min; o--)
+          for (var o = 0; o >= minYear; o--)
             FocusTimeframeOption(
               offset: o,
               label: FocusTimeframeSelection(

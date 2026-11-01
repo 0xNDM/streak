@@ -49,7 +49,7 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
   FocusTimeframeSelection _focusChartTimeframe =
       const FocusTimeframeSelection(timeframe: FocusTimeframe.week, offset: 0);
   FocusTimeframeSelection _row3Timeframe =
-      const FocusTimeframeSelection(timeframe: FocusTimeframe.month, offset: 0);
+      const FocusTimeframeSelection(timeframe: FocusTimeframe.last30Days, offset: 0);
   FocusTimeframeSelection _focusedOnTimeframe =
       const FocusTimeframeSelection(timeframe: FocusTimeframe.last30Days, offset: 0);
 
@@ -883,6 +883,12 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
               FocusTimeframeBar(
                 selection: _focusChartTimeframe,
                 onChanged: (val) => setState(() => _focusChartTimeframe = val),
+                timeframes: const [
+                  FocusTimeframe.last30Days,
+                  FocusTimeframe.week,
+                  FocusTimeframe.month,
+                  FocusTimeframe.year,
+                ],
                 accent: _lockInBright,
                 oldestSession: focus.firstSessionDate,
                 weekStart: settings.weekStart,
@@ -943,44 +949,39 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
             color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
             borderRadius: BorderRadius.circular(16),
           ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 700),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          context.l10n.focus_focused_on,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
+                  Expanded(
+                    child: Text(
+                      context.l10n.focus_focused_on,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  FocusTimeframeBar(
-                    selection: _focusedOnTimeframe,
-                    onChanged: (sel) => setState(() => _focusedOnTimeframe = sel),
-                    accent: _lockInBright,
-                    weekStart: settings.weekStart,
-                    oldestSession: focus.firstSessionDate,
-                  ),
-                  const SizedBox(height: 16),
-                  FocusTagCloud(
-                    entries: labelEntries,
-                    focus: focus,
+                    ),
                   ),
                 ],
               ),
-            ),
+              const SizedBox(height: 12),
+              FocusTimeframeBar(
+                selection: _focusedOnTimeframe,
+                onChanged: (sel) => setState(() => _focusedOnTimeframe = sel),
+                accent: _lockInBright,
+                weekStart: settings.weekStart,
+                oldestSession: focus.firstSessionDate,
+              ),
+              const SizedBox(height: 16),
+              FocusTagCloud(
+                entries: labelEntries,
+                focus: focus,
+              ),
+            ],
           ),
         );
 

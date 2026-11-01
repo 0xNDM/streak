@@ -74,6 +74,9 @@ class _FocusPageState extends State<FocusPage> {
   void initState() {
     super.initState();
     _focus.completedTick.addListener(_celebrate);
+    if (_focus.isCompleted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _celebrate());
+    }
     if (context.read<SettingsController>().focusKeepAwake) {
       WakelockPlus.enable();
     }
@@ -328,6 +331,7 @@ class _FocusPageState extends State<FocusPage> {
     final onBreak = context.select<FocusController, bool>((f) => f.isBreak);
     final longBreak = context.select<FocusController, bool>((f) => f.isLongBreak);
     final switchIn = context.select<FocusController, int>((f) => f.switchIn);
+    final isCompleted = context.select<FocusController, bool>((f) => f.isCompleted);
     final label = switchIn > 0
         ? (onBreak ? context.l10n.focus_back_in : context.l10n.focus_break_in)(
             '$switchIn',

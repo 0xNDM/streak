@@ -45,7 +45,7 @@ class FocusSessionCard extends StatelessWidget {
             ? '${minutes ~/ 60}h'
             : '${minutes ~/ 60}h ${minutes % 60}m');
 
-    final String sessionSubtitle;
+    final String metricsLine;
     if (session.hasPauses) {
       final pauseMinutes = (session.pauseSeconds / 60).round();
       final pauseStr = pauseMinutes < 60
@@ -53,10 +53,9 @@ class FocusSessionCard extends StatelessWidget {
           : (pauseMinutes % 60 == 0
               ? '${pauseMinutes ~/ 60}h'
               : '${pauseMinutes ~/ 60}h ${pauseMinutes % 60}m');
-      sessionSubtitle =
-          '$timeRange · $durationStr focus (${pauseStr} paused) · ${session.intensityPercent}% intensity';
+      metricsLine = '$durationStr focused · $pauseStr paused · ${session.intensityPercent}%';
     } else {
-      sessionSubtitle = timeRange;
+      metricsLine = '$durationStr focused · ${session.intensityPercent}%';
     }
 
     final focus = context.read<FocusController>();
@@ -125,7 +124,7 @@ class FocusSessionCard extends StatelessWidget {
                     ],
                   ],
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 Row(
                   children: [
                     Icon(
@@ -133,21 +132,36 @@ class FocusSessionCard extends StatelessWidget {
                       size: 13,
                       color: session.completed ? context.tokens.success : context.tokens.muted,
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 5),
                     Expanded(
                       child: Text(
-                        sessionSubtitle,
+                        timeRange,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
                           color: context.tokens.muted,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 2),
+                Padding(
+                  padding: const EdgeInsets.only(left: 18),
+                  child: Text(
+                    metricsLine,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: context.tokens.muted.withValues(alpha: 0.85),
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ],
             ),

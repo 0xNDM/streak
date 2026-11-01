@@ -290,86 +290,92 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final weekDropdown = PopupMenuButton<int>(
-      initialValue: _weekOffset,
-      tooltip: '',
-      elevation: 6,
-      constraints: const BoxConstraints(maxHeight: 360, maxWidth: 300),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: scheme.outlineVariant.withValues(alpha: 0.2),
-        ),
+    final weekOptions = selection.availableOptions(
+      now: _now,
+      weekStart: activeWeekStart,
+      oldestSession: focus.firstSessionDate,
+      locale: Localizations.localeOf(context).toString(),
+    );
+    final hasMultipleWeeks = weekOptions.length > 1;
+
+    final weekPill = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(8),
       ),
-      color: scheme.surface,
-      onSelected: (offset) => setState(() => _weekOffset = offset),
-      itemBuilder: (ctx) {
-        final options = selection.availableOptions(
-          now: _now,
-          weekStart: activeWeekStart,
-          oldestSession: focus.firstSessionDate,
-          locale: Localizations.localeOf(context).toString(),
-        );
-        return [
-          for (final opt in options)
-            PopupMenuItem<int>(
-              value: opt.offset,
-              height: 38,
-              child: Row(
-                children: [
-                  if (opt.offset == _weekOffset) ...[
-                    Icon(LucideIcons.check, size: 14, color: widget.accent),
-                    const SizedBox(width: 8),
-                  ] else ...[
-                    const SizedBox(width: 22),
-                  ],
-                  Expanded(
-                    child: Text(
-                      opt.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: opt.offset == _weekOffset
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                        color: opt.offset == _weekOffset
-                            ? widget.accent
-                            : scheme.onSurface,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            selection.formatPeriod(
+              now: _now,
+              weekStart: activeWeekStart,
+              oldestSession: focus.firstSessionDate,
+              locale: Localizations.localeOf(context).toString(),
             ),
-        ];
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              selection.formatPeriod(
-                now: _now,
-                weekStart: activeWeekStart,
-                oldestSession: focus.firstSessionDate,
-                locale: Localizations.localeOf(context).toString(),
-              ),
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: widget.accent,
-              ),
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: widget.accent,
             ),
+          ),
+          if (hasMultipleWeeks) ...[
             const SizedBox(width: 4),
             Icon(LucideIcons.chevronDown, size: 14, color: context.tokens.muted),
           ],
-        ),
+        ],
       ),
     );
+
+    final weekDropdown = hasMultipleWeeks
+        ? PopupMenuButton<int>(
+            initialValue: _weekOffset,
+            tooltip: '',
+            elevation: 6,
+            constraints: const BoxConstraints(maxHeight: 360, maxWidth: 300),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(
+                color: scheme.outlineVariant.withValues(alpha: 0.2),
+              ),
+            ),
+            color: scheme.surface,
+            onSelected: (offset) => setState(() => _weekOffset = offset),
+            itemBuilder: (ctx) => [
+              for (final opt in weekOptions)
+                PopupMenuItem<int>(
+                  value: opt.offset,
+                  height: 38,
+                  child: Row(
+                    children: [
+                      if (opt.offset == _weekOffset) ...[
+                        Icon(LucideIcons.check, size: 14, color: widget.accent),
+                        const SizedBox(width: 8),
+                      ] else ...[
+                        const SizedBox(width: 22),
+                      ],
+                      Expanded(
+                        child: Text(
+                          opt.label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: opt.offset == _weekOffset
+                                ? FontWeight.w800
+                                : FontWeight.w500,
+                            color: opt.offset == _weekOffset
+                                ? widget.accent
+                                : scheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+            child: weekPill,
+          )
+        : weekPill;
 
     return Container(
       padding: const EdgeInsets.all(20),
