@@ -50,8 +50,8 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
       const FocusTimeframeSelection(timeframe: FocusTimeframe.week, offset: 0);
   FocusTimeframeSelection _row3Timeframe =
       const FocusTimeframeSelection(timeframe: FocusTimeframe.month, offset: 0);
-  int _labelPeriodIndex = 0; // 0 = Week, 1 = Month, 2 = All time
-  int _labelPeriodOffset = 0;
+  FocusTimeframeSelection _focusedOnTimeframe =
+      const FocusTimeframeSelection(timeframe: FocusTimeframe.last30Days, offset: 0);
 
   void _startFocus(BuildContext context, FocusController focus) {
     if (focus.isActive) {
@@ -827,17 +827,15 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
     required SettingsController settings,
   }) {
     final now = AppClock.now();
-    final labelPeriod = _labelPeriodIndex == 0
-        ? 'week'
-        : (_labelPeriodIndex == 1 ? 'month' : 'all');
-    final labelEntries = focus
-        .labelRankingForPeriod(
-          labelPeriod,
-          settings.weekStart,
-          offset: _labelPeriodOffset,
-        )
-        .take(10)
-        .toList();
+    final labelRange = _focusedOnTimeframe.dateRange(
+      now: now,
+      weekStart: settings.weekStart,
+      oldestSession: focus.firstSessionDate,
+    );
+    final labelEntries = focus.labelRankingForRange(
+      labelRange.start,
+      labelRange.end,
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -951,93 +949,29 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LayoutBuilder(
-                    builder: (ctx, c) {
-                      final isCompact = c.maxWidth < 420;
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (isCompact) ...[
-                            Text(
-                              context.l10n.focus_focused_on,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Segmented(
-                              options: [
-                                context.l10n.week,
-                                context.l10n.month,
-                                context.l10n.period_all_time,
-                              ],
-                              index: _labelPeriodIndex,
-                              onChanged: (idx) => setState(() {
-                                _labelPeriodIndex = idx;
-                                _labelPeriodOffset = 0;
-                              }),
-                            ),
-                          ] else ...[
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    context.l10n.focus_focused_on,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Segmented(
-                                  options: [
-                                    context.l10n.week,
-                                    context.l10n.month,
-                                    context.l10n.period_all_time,
-                                  ],
-                                  index: _labelPeriodIndex,
-                                  onChanged: (idx) => setState(() {
-                                    _labelPeriodIndex = idx;
-                                    _labelPeriodOffset = 0;
-                                  }),
-                                ),
-                              ],
-                            ),
-                          ],
-                          if (_labelPeriodIndex != 2) ...[
-                            const SizedBox(height: 12),
-                            FocusPeriodNavigator(
-                              label: _labelPeriodIndex == 0
-                                  ? formatWeekPeriod(
-                                      context,
-                                      _labelPeriodOffset,
-                                      settings.weekStart,
-                                      now: now,
-                                    )
-                                  : formatMonthPeriod(
-                                      context,
-                                      _labelPeriodOffset,
-                                      now: now,
-                                    ),
-                              offset: _labelPeriodOffset,
-                              resetLabel: _labelPeriodIndex == 0
-                                  ? context.l10n.period_this_week
-                                  : (_labelPeriodIndex == 1
-                                      ? context.l10n.period_this_month
-                                      : null),
-                              onOffsetChanged: (val) =>
-                                  setState(() => _labelPeriodOffset = val),
-                              accent: _lockInBright,
-                            ),
-                          ],
-                        ],
-                      );
-                    },
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          context.l10n.focus_focused_on,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  FocusTimeframeBar(
+                    selection: _focusedOnTimeframe,
+                    onChanged: (sel) => setState(() => _focusedOnTimeframe = sel),
+                    accent: _lockInBright,
+                    weekStart: settings.weekStart,
+                    oldestSession: focus.firstSessionDate,
                   ),
                   const SizedBox(height: 16),
                   FocusTagCloud(

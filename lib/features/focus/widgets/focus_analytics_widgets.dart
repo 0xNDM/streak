@@ -633,6 +633,17 @@ class _DailyTrackRow extends StatelessWidget {
   }
 }
 
+/// Formats total seconds with padded minutes (e.g. 2h 05m or 45m).
+String formatDurationPadded(int totalSeconds) {
+  final totalMinutes = totalSeconds ~/ 60;
+  final hours = totalMinutes ~/ 60;
+  final minutes = totalMinutes % 60;
+  if (hours > 0) {
+    return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
+  }
+  return '${minutes}m';
+}
+
 /// Renders a proportional bubble cloud for focus labels based on their total duration.
 class FocusTagCloud extends StatelessWidget {
   const FocusTagCloud({
@@ -662,6 +673,25 @@ class FocusTagCloud extends StatelessWidget {
     }
 
     final maxCount = entries.fold<int>(0, (max, e) => e.value > max ? e.value : max);
+    final threshold = maxCount * 0.05;
+    final visibleEntries = entries.where((e) => e.value >= threshold).toList();
+
+    if (visibleEntries.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: Text(
+            context.l10n.focus_no_tag_data,
+            style: TextStyle(
+              fontSize: 13,
+              color: context.tokens.muted,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -679,7 +709,7 @@ class FocusTagCloud extends StatelessWidget {
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                for (final entry in entries)
+                for (final entry in visibleEntries)
                   Builder(
                     builder: (context) {
                       final share = maxCount == 0
@@ -690,33 +720,30 @@ class FocusTagCloud extends StatelessWidget {
                       final bubbleSize = 54.0 + ((maxBubble - 54.0) * scale);
 
                       final tagColor = focus.colorForLabel(entry.key);
-                      final durationStr = formatHoursShort(entry.value);
-                      final innerSize = bubbleSize * 0.75;
+                      final durationStr = formatDurationPadded(entry.value);
+                      final innerSize = bubbleSize * 0.78;
                       final displayName = focus.labelDisplayName(entry.key);
 
-                      // If exactly 2 words, explicitly put them on 2 lines so they fit nicely.
-                      // Otherwise, let it be 1 line. We do NOT constrain the width of the Text,
-                      // so a single word is never cut/broken. The FittedBox handles scaling it down.
                       final bool isSubLabel = displayName.contains(' > ');
-                      final Widget textWidget;
+                      final Widget labelNameWidget;
                       if (isSubLabel) {
                         final parts = displayName.split(' > ');
-                        textWidget = Text.rich(
+                        labelNameWidget = Text.rich(
                           TextSpan(
                             children: [
                               TextSpan(
                                 text: '${parts[0]}\n',
                                 style: TextStyle(
-                                  fontSize: (14 + (12 * scale)) * 0.75,
+                                  fontSize: (13 + (11 * scale)) * 0.75,
                                   fontWeight: FontWeight.w600,
-                                  color: tagColor.withValues(alpha: 0.75),
+                                  color: tagColor.withValues(alpha: isDark ? 0.85 : 0.75),
                                   height: 1.1,
                                 ),
                               ),
                               TextSpan(
                                 text: parts.sublist(1).join('\n'),
                                 style: TextStyle(
-                                  fontSize: 15 + (13 * scale),
+                                  fontSize: 14 + (12 * scale),
                                   fontWeight: FontWeight.w900,
                                   color: tagColor,
                                   height: 1.1,
@@ -731,11 +758,11 @@ class FocusTagCloud extends StatelessWidget {
                         final formattedText = words.length == 2
                             ? '${words[0]}\n${words[1]}'
                             : displayName;
-                        textWidget = Text(
+                        labelNameWidget = Text(
                           formattedText,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: 16 + (14 * scale),
+                            fontSize: 14 + (12 * scale),
                             fontWeight: FontWeight.w800,
                             color: tagColor,
                             height: 1.15,
@@ -743,17 +770,29 @@ class FocusTagCloud extends StatelessWidget {
                         );
                       }
 
+                      final durationWidget = Text(
+                        durationStr,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11 + (9 * scale),
+                          fontWeight: FontWeight.w700,
+                          color: tagColor.withValues(alpha: isDark ? 0.95 : 0.85),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      );
+
                       return Tooltip(
-                        message: '$durationStr - $displayName',
+                        message: '$durationStr • $displayName',
                         waitDuration: const Duration(milliseconds: 300),
                         child: Container(
                           width: bubbleSize,
                           height: bubbleSize,
                           decoration: BoxDecoration(
-                            color: tagColor.withValues(alpha: 0.12),
+                            color: tagColor.withValues(alpha: isDark ? 0.22 : 0.18),
                             shape: BoxShape.circle,
                             border: Border.all(
-                              color: tagColor.withValues(alpha: 0.3),
+                              color: tagColor.withValues(alpha: isDark ? 0.65 : 0.55),
+                              width: 1.5,
                             ),
                           ),
                           alignment: Alignment.center,
@@ -763,7 +802,15 @@ class FocusTagCloud extends StatelessWidget {
                             child: Center(
                               child: FittedBox(
                                 fit: BoxFit.scaleDown,
-                                child: textWidget,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    labelNameWidget,
+                                    const SizedBox(height: 3),
+                                    durationWidget,
+                                  ],
+                                ),
                               ),
                             ),
                           ),

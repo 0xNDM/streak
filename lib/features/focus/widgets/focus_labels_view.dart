@@ -1,19 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:provider/provider.dart';
 import 'package:streak/app/theme/app_tokens.dart';
-import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/core/widgets/app_confirm_dialog.dart';
 import 'package:streak/features/focus/data/focus_label.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
-import 'package:streak/features/focus/widgets/focus_dashboard_widgets.dart';
 import 'package:streak/features/focus/widgets/focus_label_picker.dart';
-import 'package:streak/features/focus/widgets/focus_period_navigator.dart';
-import 'package:streak/features/focus/widgets/focus_session_edit_dialog.dart';
-import 'package:streak/features/habits/state/habits_controller.dart';
-import 'package:streak/features/settings/widgets/settings_rows.dart';
+import 'package:streak/features/focus/widgets/focus_timeframe_bar.dart';
 
 class FocusLabelsView extends StatefulWidget {
   const FocusLabelsView({
@@ -32,8 +27,8 @@ class FocusLabelsView extends StatefulWidget {
 }
 
 class _FocusLabelsViewState extends State<FocusLabelsView> {
-  int _periodIndex = 0; // 0 = Week, 1 = Month, 2 = All Time
-  int _offset = 0;
+  FocusTimeframeSelection _selection =
+      const FocusTimeframeSelection(timeframe: FocusTimeframe.last30Days, offset: 0);
   bool _archivedExpanded = false;
 
   Future<void> _deletePermanently(BuildContext context, FocusLabel label) async {
@@ -56,23 +51,13 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final now = AppClock.now();
     final focus = widget.focus;
-    final habits = context.watch<HabitsController>();
 
-    final period = _periodIndex == 0
-        ? 'week'
-        : (_periodIndex == 1 ? 'month' : 'all');
-    final analysis = focus.labelAnalysisForPeriod(
-      period,
-      widget.weekStart,
-      offset: _offset,
+    final range = _selection.dateRange(
       now: now,
+      weekStart: widget.weekStart,
+      oldestSession: focus.firstSessionDate,
     );
-
-    final periodLabel = _periodIndex == 0
-        ? formatWeekPeriod(context, _offset, widget.weekStart, now: now)
-        : (_periodIndex == 1
-            ? formatMonthPeriod(context, _offset, now: now)
-            : context.l10n.period_all_time);
+    final analysis = focus.labelAnalysisForRange(range.start, range.end);
 
     final activeLabels = focus.labels;
     final parents = activeLabels.where((l) => !l.isChild).toList();
@@ -81,7 +66,31 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
         .where((l) => l.isChild && !parentIds.contains(l.parentId))
         .toList();
     final archived = focus.archivedLabels;
-    final recentEditable = focus.recentEditableSessions();
+
+    int aggregateParentSeconds(FocusLabel parent) {
+      final children = focus.childrenOf(parent.id);
+      var sum = analysis.secondsByLabel[parent.id] ?? 0;
+      for (final child in children) {
+        sum += (analysis.secondsByLabel[child.id] ?? 0);
+      }
+      return sum;
+    }
+
+    parents.sort((a, b) {
+      final secA = aggregateParentSeconds(a);
+      final secB = aggregateParentSeconds(b);
+      final cmp = secB.compareTo(secA);
+      if (cmp != 0) return cmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+
+    orphanChildren.sort((a, b) {
+      final secA = analysis.secondsByLabel[a.id] ?? 0;
+      final secB = analysis.secondsByLabel[b.id] ?? 0;
+      final cmp = secB.compareTo(secA);
+      if (cmp != 0) return cmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -117,94 +126,63 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              context.l10n.focus_labels,
-                              style: const TextStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            FocusPeriodNavigator(
-                              label: periodLabel,
-                              offset: _offset,
-                              resetLabel: _periodIndex == 0
-                                  ? context.l10n.period_this_week
-                                  : (_periodIndex == 1
-                                      ? context.l10n.period_this_month
-                                      : null),
-                              showArrows: _periodIndex != 2,
-                              onOffsetChanged: (val) =>
-                                  setState(() => _offset = val),
-                              accent: widget.accent,
-                            ),
-                          ],
+                      Text(
+                        context.l10n.focus_labels,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                     ],
                   );
 
-                  final controls = Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Segmented(
-                        options: [
-                          context.l10n.week,
-                          context.l10n.month,
-                          context.l10n.period_all_time,
-                        ],
-                        index: _periodIndex,
-                        onChanged: (i) => setState(() {
-                          _periodIndex = i;
-                          _offset = 0;
-                        }),
+                  final newButton = FilledButton.icon(
+                    onPressed: () => showCreateOrEditLabelDialog(context),
+                    icon: const Icon(LucideIcons.plus, size: 16),
+                    label: Text(context.l10n.focus_label_new),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: widget.accent,
+                      foregroundColor: Colors.black,
+                      textStyle: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
                       ),
-                      const SizedBox(width: 12),
-                      FilledButton.icon(
-                        onPressed: () => showCreateOrEditLabelDialog(context),
-                        icon: const Icon(LucideIcons.plus, size: 16),
-                        label: Text(context.l10n.focus_label_new),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: widget.accent,
-                          foregroundColor: Colors.black,
-                          textStyle: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w800,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 10,
-                          ),
-                        ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                    ],
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                    ),
                   );
 
-                  if (constraints.maxWidth < 650) {
+                  if (constraints.maxWidth < 420) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         titleArea,
-                        const SizedBox(height: 14),
-                        controls,
+                        const SizedBox(height: 12),
+                        newButton,
                       ],
                     );
                   }
                   return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(child: titleArea),
-                      const SizedBox(width: 16),
-                      controls,
+                      titleArea,
+                      newButton,
                     ],
                   );
                 },
+              ),
+              const SizedBox(height: 16),
+              FocusTimeframeBar(
+                selection: _selection,
+                onChanged: (sel) => setState(() => _selection = sel),
+                accent: widget.accent,
+                weekStart: widget.weekStart,
+                oldestSession: focus.firstSessionDate,
               ),
               const SizedBox(height: 18),
 
@@ -216,12 +194,6 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
                     value: formatHoursShort(analysis.totalPeriodSeconds),
                     icon: LucideIcons.timer,
                     accent: widget.accent,
-                  ),
-                  const SizedBox(width: 16),
-                  _SummaryStat(
-                    label: context.l10n.focus_label,
-                    value: '${activeLabels.length}',
-                    icon: LucideIcons.tag,
                   ),
                   const SizedBox(width: 16),
                   _SummaryStat(
@@ -267,24 +239,37 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
           )
         else ...[
           for (final parent in parents)
-            _ParentLabelCard(
-              parent: parent,
-              focus: focus,
-              children: focus.childrenOf(parent.id),
-              secondsByLabel: analysis.secondsByLabel,
-              totalPeriodSeconds: analysis.totalPeriodSeconds,
-              onEdit: () =>
-                  showCreateOrEditLabelDialog(context, labelToEdit: parent),
-              onAddSubLabel: () => showCreateOrEditLabelDialog(
-                context,
-                preselectedParentId: parent.id,
-              ),
-              onArchive: () => focus.archiveLabel(parent.id),
-              onDelete: () => _deletePermanently(context, parent),
-              onEditChild: (child) =>
-                  showCreateOrEditLabelDialog(context, labelToEdit: child),
-              onArchiveChild: (child) => focus.archiveLabel(child.id),
-              onDeleteChild: (child) => _deletePermanently(context, child),
+            Builder(
+              builder: (context) {
+                final sortedChildren = focus.childrenOf(parent.id).toList();
+                sortedChildren.sort((a, b) {
+                  final secA = analysis.secondsByLabel[a.id] ?? 0;
+                  final secB = analysis.secondsByLabel[b.id] ?? 0;
+                  final cmp = secB.compareTo(secA);
+                  if (cmp != 0) return cmp;
+                  return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+                });
+
+                return _ParentLabelCard(
+                  parent: parent,
+                  focus: focus,
+                  children: sortedChildren,
+                  secondsByLabel: analysis.secondsByLabel,
+                  totalPeriodSeconds: analysis.totalPeriodSeconds,
+                  onEdit: () =>
+                      showCreateOrEditLabelDialog(context, labelToEdit: parent),
+                  onAddSubLabel: () => showCreateOrEditLabelDialog(
+                    context,
+                    preselectedParentId: parent.id,
+                  ),
+                  onArchive: () => focus.archiveLabel(parent.id),
+                  onDelete: () => _deletePermanently(context, parent),
+                  onEditChild: (child) =>
+                      showCreateOrEditLabelDialog(context, labelToEdit: child),
+                  onArchiveChild: (child) => focus.archiveLabel(child.id),
+                  onDeleteChild: (child) => _deletePermanently(context, child),
+                );
+              },
             ),
           for (final orphan in orphanChildren)
             _ParentLabelCard(
@@ -392,113 +377,6 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
             ),
           ),
         ],
-
-        // 4. Recent Finished Sessions (Editable within first 12h)
-        const SizedBox(height: 24),
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: scheme.outlineVariant.withValues(alpha: isDark ? 0.25 : 0.35),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF3B82F6).withValues(alpha: 0.12),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          LucideIcons.clock,
-                          color: Color(0xFF3B82F6),
-                          size: 16,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            context.l10n.focus_recent_sessions_editable,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          Text(
-                            context.l10n.focus_editable_12h_hint,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: context.tokens.muted,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  if (recentEditable.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF3B82F6).withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        '${recentEditable.length}',
-                        style: const TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF3B82F6),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              if (recentEditable.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Center(
-                    child: Text(
-                      context.l10n.focus_no_editable_sessions,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: context.tokens.muted,
-                      ),
-                    ),
-                  ),
-                )
-              else
-                for (final session in recentEditable)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: FocusSessionCard(
-                      session: session,
-                      habit: session.habitId.isEmpty
-                          ? null
-                          : habits.byId(session.habitId),
-                      onEdit: () => editFocusSession(context, session),
-                    ),
-                  ),
-            ],
-          ),
-        ),
       ],
     );
   }

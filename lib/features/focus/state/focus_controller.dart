@@ -1431,6 +1431,12 @@ class FocusController extends ChangeNotifier {
   int get currentStreak =>
       focusStreaks(_allSlices, now: AppClock.now()).current;
 
+  List<MapEntry<String, int>> labelRankingForRange(DateTime from, DateTime to) {
+    final analysis = labelAnalysisForRange(from, to);
+    return (analysis.secondsByLabel.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value)));
+  }
+
   List<MapEntry<String, int>> labelRankingForPeriod(
     String period,
     int weekStart, {
@@ -1451,19 +1457,40 @@ class FocusController extends ChangeNotifier {
       from = DateTime(1970);
       to = DateTime(2100);
     }
+    return labelRankingForRange(from, to);
+  }
 
-    final map = <String, int>{};
+  ({
+    int totalPeriodSeconds,
+    int totalSessions,
+    Map<String, int> secondsByLabel,
+    Map<String, int> sessionCountByLabel,
+  }) labelAnalysisForRange(DateTime from, DateTime to) {
+    final secondsMap = <String, int>{};
+    final countMap = <String, int>{};
+    var totalPeriodSec = 0;
+    var totalSess = 0;
+
     for (final session in _allSlices) {
       final dt = session.countedOn.atMidnight;
       if (!dt.isBefore(from) && dt.isBefore(to)) {
+        totalPeriodSec += session.seconds;
+        totalSess++;
         for (final labelId in session.labelIds) {
           if (labelId.isNotEmpty) {
-            map[labelId] = (map[labelId] ?? 0) + session.seconds;
+            secondsMap[labelId] = (secondsMap[labelId] ?? 0) + session.seconds;
+            countMap[labelId] = (countMap[labelId] ?? 0) + 1;
           }
         }
       }
     }
-    return (map.entries.toList()..sort((a, b) => b.value.compareTo(a.value)));
+
+    return (
+      totalPeriodSeconds: totalPeriodSec,
+      totalSessions: totalSess,
+      secondsByLabel: secondsMap,
+      sessionCountByLabel: countMap,
+    );
   }
 
   ({
@@ -1491,32 +1518,7 @@ class FocusController extends ChangeNotifier {
       from = DateTime(1970);
       to = DateTime(2100);
     }
-
-    final secondsMap = <String, int>{};
-    final countMap = <String, int>{};
-    var totalPeriodSec = 0;
-    var totalSess = 0;
-
-    for (final session in _allSlices) {
-      final dt = session.countedOn.atMidnight;
-      if (!dt.isBefore(from) && dt.isBefore(to)) {
-        totalPeriodSec += session.seconds;
-        totalSess++;
-        for (final labelId in session.labelIds) {
-          if (labelId.isNotEmpty) {
-            secondsMap[labelId] = (secondsMap[labelId] ?? 0) + session.seconds;
-            countMap[labelId] = (countMap[labelId] ?? 0) + 1;
-          }
-        }
-      }
-    }
-
-    return (
-      totalPeriodSeconds: totalPeriodSec,
-      totalSessions: totalSess,
-      secondsByLabel: secondsMap,
-      sessionCountByLabel: countMap,
-    );
+    return labelAnalysisForRange(from, to);
   }
 
   Map<String, int> get monthlyTotalSeconds {
