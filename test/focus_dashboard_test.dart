@@ -8,6 +8,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 import 'package:streak/app/home_shell.dart';
 import 'package:streak/core/database/local_store.dart';
+import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/features/focus/data/focus_label.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
 import 'package:streak/features/focus/pages/focus_dashboard_page.dart';
@@ -303,5 +304,118 @@ void main() {
     expect(find.text('Edit'), findsOneWidget);
     expect(find.text('Archive Label'), findsOneWidget);
     expect(find.text('Delete'), findsOneWidget);
+  });
+
+  group('FocusActivityMap.computeColorScale', () {
+    test('returns default range when there are no positive days', () {
+      expect(FocusActivityMap.computeColorScale(const {}), (min: 0, max: 60));
+      expect(
+        FocusActivityMap.computeColorScale(const {'01-12-2026': 0}),
+        (min: 0, max: 60),
+      );
+    });
+
+    test('uses zero lower bound when fewer than 4 active days exist', () {
+      expect(
+        FocusActivityMap.computeColorScale(const {
+          '01-12-2026': 15,
+          '02-12-2026': 45,
+        }),
+        (min: 0, max: 60),
+      );
+      expect(
+        FocusActivityMap.computeColorScale(const {
+          '01-12-2026': 15,
+          '02-12-2026': 120,
+          '03-12-2026': 90,
+        }),
+        (min: 0, max: 120),
+      );
+    });
+
+    test('filters high and low outliers using 10th/90th percentile bounds', () {
+      final dailyMinutes = <String, int>{
+        '01-12-2026': 2, // low outlier
+        '02-12-2026': 30,
+        '03-12-2026': 35,
+        '04-12-2026': 40,
+        '05-12-2026': 45,
+        '06-12-2026': 50,
+        '07-12-2026': 55,
+        '08-12-2026': 60,
+        '09-12-2026': 65,
+        '10-12-2026': 70,
+        '11-12-2026': 900, // high outlier
+      };
+
+      expect(
+        FocusActivityMap.computeColorScale(dailyMinutes),
+        (min: 30, max: 70),
+      );
+    });
+
+    test('falls back to zero min when all active values are nearly identical', () {
+      final dailyMinutes = <String, int>{
+        '01-12-2026': 60,
+        '02-12-2026': 60,
+        '03-12-2026': 60,
+        '04-12-2026': 60,
+        '05-12-2026': 60,
+      };
+
+      expect(
+        FocusActivityMap.computeColorScale(dailyMinutes),
+        (min: 0, max: 60),
+      );
+    });
+  });
+
+  testWidgets(
+      'FocusActivityMap slices cross-cutoff sessions and builds day tooltips',
+      (tester) async {
+    AppClock.cutoffHour = 4;
+    addTearDown(() => AppClock.cutoffHour = 0);
+
+    final today = AppClock.today();
+    final yesterday = today.addDays(-1);
+    final crossCutoff = FocusSession(
+      id: 'cross-cutoff',
+      habitId: '',
+      targetMinutes: 150,
+      pauseSeconds: 0,
+      completed: true,
+      startedAt: DateTime(today.year, today.month, today.day, 3, 0),
+      endedAt: DateTime(today.year, today.month, today.day, 5, 30),
+    );
+
+    await pumpScreen(
+      tester,
+      Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: FocusActivityMap(
+            sessions: [crossCutoff],
+            color: const Color(0xFF3B82F6),
+          ),
+        ),
+      ),
+      settings: const {'heatmapRolling': true},
+    );
+
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    final locale =
+        Localizations.localeOf(tester.element(find.byType(FocusActivityMap)))
+            .toString();
+    final dateFormat = DateFormat.yMMMd(locale);
+
+    final yesterdayTooltip = '${dateFormat.format(yesterday)} • 1h';
+    final todayTooltip = '${dateFormat.format(today)} • 1h 30m';
+
+    expect(find.byTooltip(yesterdayTooltip), findsOneWidget);
+    expect(find.byTooltip(todayTooltip), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

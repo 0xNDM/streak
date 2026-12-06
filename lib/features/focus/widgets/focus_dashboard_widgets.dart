@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -234,19 +235,48 @@ class FocusActivityMap extends StatelessWidget {
   final List<FocusSession> sessions;
   final Color color;
 
-  @override
-  Widget build(BuildContext context) {
-    final dailyMinutes = <String, int>{};
-    for (final session in sessions) {
-      final key = session.countedOn.dayKey;
-      final mins = (session.seconds / 60).round();
-      dailyMinutes[key] = (dailyMinutes[key] ?? 0) + mins;
+  /// Computes outlier-resistant lower and upper bounds (in minutes) for
+  /// heatmap color scaling from active daily totals.
+  static ({int min, int max}) computeColorScale(
+    Map<String, int> dailyMinutes,
+  ) {
+    final values = dailyMinutes.values.where((v) => v > 0).toList()..sort();
+    if (values.isEmpty) {
+      return (min: 0, max: 60);
+    }
+    if (values.length < 4) {
+      return (min: 0, max: math.max(60, values.last));
     }
 
-    final maxMinutes = dailyMinutes.values.fold<int>(
-      60,
-      (max, val) => val > max ? val : max,
-    );
+    final p10 = values[((values.length - 1) * 0.10).floor()];
+    final p90 = values[((values.length - 1) * 0.90).ceil()];
+    if (p90 <= p10) {
+      return (min: 0, max: math.max(60, p90));
+    }
+    return (min: p10, max: math.max(p10 + 1, p90));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dailySeconds = <String, int>{};
+    for (final session in sessions) {
+      for (final slice in session.slices()) {
+        if (slice.seconds <= 0) continue;
+        final key = slice.countedOn.dayKey;
+        dailySeconds[key] = (dailySeconds[key] ?? 0) + slice.seconds;
+      }
+    }
+
+    final dailyMinutes = <String, int>{
+      for (final entry in dailySeconds.entries)
+        entry.key: entry.value <= 0
+            ? 0
+            : math.max(1, (entry.value / 60).round()),
+    };
+
+    final scale = computeColorScale(dailyMinutes);
+    final locale = Localizations.localeOf(context).toString();
+    final dateFormat = DateFormat.yMMMd(locale);
 
     return LayoutBuilder(
       builder: (context, box) {
@@ -264,8 +294,14 @@ class FocusActivityMap extends StatelessWidget {
               year: AppClock.today().year,
               color: color,
               dailyCounts: dailyMinutes,
-              maxCount: maxMinutes,
+              minCount: scale.min,
+              maxCount: scale.max,
               cellSize: cell,
+              tooltipBuilder: (date, _) {
+                final secs = dailySeconds[date.dayKey] ?? 0;
+                final durationText = secs > 0 ? formatHoursShort(secs) : '0m';
+                return '${dateFormat.format(date)} • $durationText';
+              },
             ),
             const SizedBox(height: 8),
             Row(

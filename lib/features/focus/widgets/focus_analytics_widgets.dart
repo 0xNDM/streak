@@ -756,15 +756,15 @@ double computeIntensityAlpha(num intensityPercent) {
   return 0.30 + ((clamped - 20.0) / 70.0) * 0.70;
 }
 
-/// Formats total seconds with padded minutes (e.g. 2h 05m or 45m).
-String formatDurationPadded(int totalSeconds) {
-  final totalMinutes = totalSeconds ~/ 60;
+/// Formats total seconds for focus tag bubbles without zero-padding
+/// (e.g. `0m`, `45m`, `1h`, `2h 3m`).
+String formatBubbleDuration(int totalSeconds) {
+  final totalMinutes = totalSeconds <= 0 ? 0 : totalSeconds ~/ 60;
   final hours = totalMinutes ~/ 60;
   final minutes = totalMinutes % 60;
-  if (hours > 0) {
-    return '${hours}h ${minutes.toString().padLeft(2, '0')}m';
-  }
-  return '${minutes}m';
+  if (hours == 0) return '${minutes}m';
+  if (minutes == 0) return '${hours}h';
+  return '${hours}h ${minutes}m';
 }
 
 /// Renders a proportional bubble cloud for focus labels based on their total duration.
@@ -819,7 +819,7 @@ class FocusTagCloud extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxBubble = math.min(
-          190.0,
+          260.0,
           math.max(54.0, constraints.maxWidth - 8),
         );
 
@@ -827,8 +827,8 @@ class FocusTagCloud extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: 24),
           child: Center(
             child: Wrap(
-              spacing: 16,
-              runSpacing: 16,
+              spacing: 18,
+              runSpacing: 18,
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
@@ -843,7 +843,7 @@ class FocusTagCloud extends StatelessWidget {
                       final bubbleSize = 54.0 + ((maxBubble - 54.0) * scale);
 
                       final tagColor = focus.colorForLabel(entry.key);
-                      final durationStr = formatDurationPadded(entry.value);
+                      final durationStr = formatBubbleDuration(entry.value);
                       final innerSize = bubbleSize * 0.78;
                       final displayName = focus.labelDisplayName(entry.key);
 
@@ -857,7 +857,7 @@ class FocusTagCloud extends StatelessWidget {
                               TextSpan(
                                 text: '${parts[0]}\n',
                                 style: TextStyle(
-                                  fontSize: (13 + (11 * scale)) * 0.75,
+                                  fontSize: (14 + (14 * scale)) * 0.72,
                                   fontWeight: FontWeight.w600,
                                   color: tagColor.withValues(alpha: isDark ? 0.85 : 0.75),
                                   height: 1.1,
@@ -866,7 +866,7 @@ class FocusTagCloud extends StatelessWidget {
                               TextSpan(
                                 text: parts.sublist(1).join('\n'),
                                 style: TextStyle(
-                                  fontSize: 14 + (12 * scale),
+                                  fontSize: 14 + (14 * scale),
                                   fontWeight: FontWeight.w900,
                                   color: tagColor,
                                   height: 1.1,
@@ -885,7 +885,7 @@ class FocusTagCloud extends StatelessWidget {
                           formattedText,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: 14 + (12 * scale),
+                            fontSize: 14 + (14 * scale),
                             fontWeight: FontWeight.w800,
                             color: tagColor,
                             height: 1.15,
@@ -897,7 +897,7 @@ class FocusTagCloud extends StatelessWidget {
                         durationStr,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 11 + (9 * scale),
+                          fontSize: 11 + (10 * scale),
                           fontWeight: FontWeight.w700,
                           color: tagColor.withValues(alpha: isDark ? 0.95 : 0.85),
                           fontFeatures: const [FontFeature.tabularFigures()],
@@ -930,7 +930,7 @@ class FocusTagCloud extends StatelessWidget {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     labelNameWidget,
-                                    const SizedBox(height: 3),
+                                    const SizedBox(height: 4),
                                     durationWidget,
                                   ],
                                 ),

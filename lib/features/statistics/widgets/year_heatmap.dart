@@ -15,19 +15,23 @@ class YearHeatmap extends StatefulWidget {
     required this.year,
     required this.color,
     this.dailyCounts = const {},
+    this.minCount,
     this.maxCount = 1,
     this.habit,
     this.express = false,
     this.cellSize,
+    this.tooltipBuilder,
   });
 
   final int year;
   final Map<String, int> dailyCounts;
+  final int? minCount;
   final int maxCount;
   final Color color;
   final Habit? habit;
   final bool express;
   final double? cellSize;
+  final String Function(DateTime date, int count)? tooltipBuilder;
 
   @override
   State<YearHeatmap> createState() => _YearHeatmapState();
@@ -107,8 +111,42 @@ class _YearHeatmapState extends State<YearHeatmap> {
       if (date.isAfter(today)) return empty.withValues(alpha: 0.4);
       final count = widget.dailyCounts[date.dayKey] ?? 0;
       if (count <= 0) return empty;
+      final minCount = widget.minCount;
+      if (minCount != null && minCount < max) {
+        final clamped = count.clamp(minCount, max);
+        final ratio = 0.25 + ((clamped - minCount) / (max - minCount)) * 0.75;
+        return Color.lerp(
+          widget.color.withValues(alpha: 0.35),
+          widget.color,
+          ratio,
+        )!;
+      }
       final ratio = (count / max).clamp(0.25, 1.0);
       return Color.lerp(widget.color.withValues(alpha: 0.35), widget.color, ratio)!;
+    }
+
+    Widget buildCell(DateTime date) {
+      final cell = Container(
+        width: _cell,
+        height: _cell,
+        decoration: BoxDecoration(
+          color: cellColor(date),
+          borderRadius: BorderRadius.circular(
+            widget.express ? 4 : 3,
+          ),
+        ),
+      );
+      final builder = widget.tooltipBuilder;
+      if (builder != null &&
+          (rolling || date.year == widget.year) &&
+          !date.isAfter(today)) {
+        return Tooltip(
+          message: builder(date, widget.dailyCounts[date.dayKey] ?? 0),
+          waitDuration: const Duration(milliseconds: 180),
+          child: cell,
+        );
+      }
+      return cell;
     }
 
     return LayoutBuilder(
@@ -153,18 +191,7 @@ class _YearHeatmapState extends State<YearHeatmap> {
                     for (var row = 0; row < 7; row++)
                       Padding(
                         padding: const EdgeInsets.only(bottom: _gap),
-                        child: Container(
-                          width: _cell,
-                          height: _cell,
-                          decoration: BoxDecoration(
-                            color: cellColor(
-                              start.addDays(col * 7 + row),
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              widget.express ? 4 : 3,
-                            ),
-                          ),
-                        ),
+                        child: buildCell(start.addDays(col * 7 + row)),
                       ),
                   ],
                 ),

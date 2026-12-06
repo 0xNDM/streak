@@ -1,4 +1,6 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:streak/core/database/local_store.dart';
 import 'package:streak/features/focus/data/focus_label.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
@@ -16,20 +18,69 @@ FocusController _controller() {
 void main() {
   useEmptyStore();
 
-  group('formatDurationPadded', () {
+  group('formatBubbleDuration', () {
     test('formats minutes under an hour without leading zero', () {
-      expect(formatDurationPadded(0), '0m');
-      expect(formatDurationPadded(59), '0m');
-      expect(formatDurationPadded(60), '1m');
-      expect(formatDurationPadded(5 * 60), '5m');
-      expect(formatDurationPadded(45 * 60), '45m');
+      expect(formatBubbleDuration(0), '0m');
+      expect(formatBubbleDuration(59), '0m');
+      expect(formatBubbleDuration(60), '1m');
+      expect(formatBubbleDuration(5 * 60), '5m');
+      expect(formatBubbleDuration(45 * 60), '45m');
     });
 
-    test('formats hours and padded minutes with leading zero', () {
-      expect(formatDurationPadded(60 * 60), '1h 00m');
-      expect(formatDurationPadded((2 * 60 + 5) * 60), '2h 05m');
-      expect(formatDurationPadded((10 * 60 + 9) * 60), '10h 09m');
-      expect(formatDurationPadded((3 * 60 + 45) * 60), '3h 45m');
+    test('formats exact hours and unpadded hours + minutes', () {
+      expect(formatBubbleDuration(60 * 60), '1h');
+      expect(formatBubbleDuration((2 * 60 + 3) * 60), '2h 3m');
+      expect(formatBubbleDuration((10 * 60 + 9) * 60), '10h 9m');
+      expect(formatBubbleDuration((3 * 60 + 45) * 60), '3h 45m');
+    });
+  });
+
+  group('FocusTagCloud widget', () {
+    testWidgets('renders unpadded duration labels and 260px max bubble without overflow',
+        (tester) async {
+      await tester.runAsync(() async {
+        await LocalStore.writeFocusLabels(const [
+          FocusLabel(id: 'study', name: 'Study', colorValue: 0xFF3B82F6),
+          FocusLabel(id: 'work', name: 'Work', colorValue: 0xFF10B981),
+        ]);
+      });
+
+      await pumpScreen(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => FocusTagCloud(
+              entries: const [
+                MapEntry('study', (2 * 60 + 3) * 60),
+                MapEntry('work', 60 * 60),
+              ],
+              focus: context.read<FocusController>(),
+            ),
+          ),
+        ),
+      );
+
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpAndSettle();
+
+      expect(find.text('2h 3m'), findsOneWidget);
+      expect(find.text('1h'), findsOneWidget);
+      expect(find.text('2h 03m'), findsNothing);
+      expect(find.text('1h 00m'), findsNothing);
+
+      final topBubbleFinder = find.ancestor(
+        of: find.text('2h 3m'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Container &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).shape == BoxShape.circle,
+        ),
+      );
+      expect(topBubbleFinder, findsOneWidget);
+      expect(tester.getSize(topBubbleFinder), const Size(260.0, 260.0));
+      expect(tester.takeException(), isNull);
     });
   });
 
