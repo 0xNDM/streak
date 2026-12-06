@@ -113,6 +113,8 @@ class SettingsController extends ChangeNotifier {
     _focusLeadIn = LocalStore.setting('focusLeadIn', true);
     _focusAlert = LocalStore.setting('focusAlert', '');
     _focusHold = LocalStore.setting('focusHold', false);
+    _focusPauseReminderSound =
+        LocalStore.setting('focusPauseReminderSound', true);
     _focusWholeRounds = LocalStore.setting('focusWholeRounds', false);
     _focusLongBreak = LocalStore.setting('focusLongBreak', 0);
     _focusImages =
@@ -202,6 +204,7 @@ class SettingsController extends ChangeNotifier {
   late bool _focusLeadIn;
   late String _focusAlert;
   late bool _focusHold;
+  late bool _focusPauseReminderSound;
   late bool _focusWholeRounds;
   late int _focusLongBreak;
   late List<String> _focusImages;
@@ -460,6 +463,7 @@ class SettingsController extends ChangeNotifier {
   bool get focusLeadIn => _focusLeadIn;
   String get focusAlert => _focusAlert;
   bool get focusHold => _focusHold;
+  bool get focusPauseReminderSound => _focusPauseReminderSound;
   bool get focusWholeRounds => _focusWholeRounds;
   int get focusLongBreak => _focusLongBreak;
   List<String> get focusImages => List.unmodifiable(_focusImages);
@@ -545,6 +549,12 @@ class SettingsController extends ChangeNotifier {
   Future<void> setFocusHold(bool value) async {
     _focusHold = value;
     await LocalStore.writeSetting('focusHold', value);
+    notifyListeners();
+  }
+
+  Future<void> setFocusPauseReminderSound(bool value) async {
+    _focusPauseReminderSound = value;
+    await LocalStore.writeSetting('focusPauseReminderSound', value);
     notifyListeners();
   }
 

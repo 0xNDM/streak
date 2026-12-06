@@ -590,6 +590,18 @@ class _ClassicPreferencesPage extends StatelessWidget {
                         }
                       },
                     ),
+                    settingsDivider(context),
+                    SettingRow(
+                      icon: LucideIcons.bellRing,
+                      title: context.l10n.focus_pause_reminder_sound,
+                      subtitle: context.l10n.focus_pause_reminder_sound_sub,
+                      trailing: Segmented(
+                        options: [context.l10n.off, context.l10n.on],
+                        index: settings.focusPauseReminderSound ? 1 : 0,
+                        onChanged: (i) =>
+                            settings.setFocusPauseReminderSound(i == 1),
+                      ),
+                    ),
                   ],
                   settingsDivider(context),
                   SettingRow(

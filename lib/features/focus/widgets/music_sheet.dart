@@ -356,6 +356,19 @@ class _AlertRow extends StatelessWidget {
             style: TextStyle(fontSize: 12.5, color: context.tokens.muted),
           ),
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: settings.focusPauseReminderSound,
+          onChanged: settings.setFocusPauseReminderSound,
+          title: Text(
+            context.l10n.focus_pause_reminder_sound,
+            style: sheetOptionStyle(context),
+          ),
+          subtitle: Text(
+            context.l10n.focus_pause_reminder_sound_sub,
+            style: TextStyle(fontSize: 12.5, color: context.tokens.muted),
+          ),
+        ),
       ],
     );
   }

@@ -739,6 +739,8 @@ class NotificationService {
   }
 
   static const _focusEndId = -987654;
+  static const _focusPauseReminderId = -987655;
+  static const _focusPauseTimeoutId = -987656;
 
   Future<void> scheduleFocusEnd({
     required String title,
@@ -785,6 +787,56 @@ class NotificationService {
     } catch (e) {
       debugPrint('Focus end notice failed: $e');
     }
+  }
+
+  Future<void> showFocusPauseReminder({
+    required String title,
+    required String body,
+    String habitId = '',
+  }) async {
+    try {
+      if (!_ready) await initialize();
+      final details = Platform.isWindows
+          ? NotificationDetails(
+              windows: WindowsNotificationDetails(
+                images: await _windowsLogo(LocalStore.habit(habitId)),
+              ),
+            )
+          : null;
+      await _plugin.show(_focusPauseReminderId, title, body, details);
+    } catch (e) {
+      debugPrint('Focus pause reminder notice failed: $e');
+    }
+  }
+
+  Future<void> showFocusPauseTimeout({
+    required String title,
+    required String body,
+    String habitId = '',
+  }) async {
+    try {
+      if (!_ready) await initialize();
+      await _cancel(_focusPauseReminderId);
+      final details = Platform.isWindows
+          ? NotificationDetails(
+              windows: WindowsNotificationDetails(
+                images: await _windowsLogo(LocalStore.habit(habitId)),
+              ),
+            )
+          : null;
+      await _plugin.show(_focusPauseTimeoutId, title, body, details);
+    } catch (e) {
+      debugPrint('Focus pause timeout notice failed: $e');
+    }
+  }
+
+  Future<void> cancelFocusPauseNotices() async {
+    try {
+      await _cancel(_focusPauseReminderId);
+    } catch (_) {}
+    try {
+      await _cancel(_focusPauseTimeoutId);
+    } catch (_) {}
   }
 
   Future<void> cancelFocusEnd() async {

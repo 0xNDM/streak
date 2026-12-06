@@ -79,7 +79,8 @@ class _FocusPageState extends State<FocusPage> {
     _focus.completedTick.addListener(_celebrate);
     _focus.addListener(_onFocusChanged);
     _syncPauseUiTimer();
-    if (_focus.isCompleted) {
+    if (_focus.isCompleted &&
+        _focus.completionReason != FocusCompletionReason.pauseTimeout) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _celebrate());
     }
     if (context.read<SettingsController>().focusKeepAwake) {
@@ -1404,6 +1405,10 @@ class _CompletedBanner extends StatelessWidget {
     final actualSeconds =
         focus.savedCompletedSession?.seconds ?? focus.elapsedSeconds;
     final durationStr = formatHoursShort(actualSeconds);
+    final isPauseTimeout =
+        focus.completionReason == FocusCompletionReason.pauseTimeout;
+    final limitMinutes = focus.pauseTimeout.inMinutes;
+    final limitText = limitMinutes >= 1 ? '$limitMinutes' : '<1';
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
@@ -1411,7 +1416,10 @@ class _CompletedBanner extends StatelessWidget {
         color: const Color(0xFF18181B).withValues(alpha: 0.95),
         borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: const Color(0xFF10B981).withValues(alpha: 0.35),
+          color: (isPauseTimeout
+                  ? const Color(0xFFF59E0B)
+                  : const Color(0xFF10B981))
+              .withValues(alpha: 0.35),
           width: 1.5,
         ),
         boxShadow: [
@@ -1428,15 +1436,26 @@ class _CompletedBanner extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Text('🎉', style: TextStyle(fontSize: 22)),
+              if (isPauseTimeout)
+                const Icon(
+                  LucideIcons.clock,
+                  size: 20,
+                  color: Color(0xFFFBBF24),
+                )
+              else
+                const Text('🎉', style: TextStyle(fontSize: 22)),
               const SizedBox(width: 8),
-              Text(
-                context.l10n.focus_done_title,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.3,
+              Flexible(
+                child: Text(
+                  isPauseTimeout
+                      ? context.l10n.focus_pause_timeout_title
+                      : context.l10n.focus_done_title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.3,
+                  ),
                 ),
               ),
             ],
@@ -1452,6 +1471,41 @@ class _CompletedBanner extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           ),
+          if (isPauseTimeout) ...[
+            const SizedBox(height: 10),
+            Container(
+              key: const ValueKey('focus-completed-pause-note'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.3),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    LucideIcons.pause,
+                    size: 12,
+                    color: Color(0xFFFCD34D),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      context.l10n.focus_completed_pause_timeout_note(limitText),
+                      style: const TextStyle(
+                        color: Color(0xFFFDE68A),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Row(
             children: [

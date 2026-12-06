@@ -13,6 +13,8 @@ import 'package:streak/services/focus_service.dart';
 import 'package:streak/services/notification_service.dart';
 import 'package:uuid/uuid.dart';
 
+enum FocusCompletionReason { none, natural, pauseTimeout }
+
 class FocusTask {
   FocusTask({required this.id, this.title = '', this.done = false});
 
@@ -22,13 +24,17 @@ class FocusTask {
 }
 
 class FocusController extends ChangeNotifier {
-  FocusController({this.pauseTimeout = const Duration(minutes: 30)}) {
+  FocusController({
+    this.pauseTimeout = const Duration(minutes: 30),
+    this.pauseReminderInterval = const Duration(minutes: 10),
+  }) {
     _sessions = LocalStore.readFocusSessions();
     _labels = LocalStore.readFocusLabels();
     _recoveryMap = LocalStore.settingMap('focusActive');
   }
 
   final Duration pauseTimeout;
+  final Duration pauseReminderInterval;
   final ValueNotifier<int> completedTick = ValueNotifier(0);
   bool _celebrated = false;
   Map<String, dynamic>? _recoveryMap;
@@ -55,6 +61,7 @@ class FocusController extends ChangeNotifier {
         'runId': _runId,
         'open': _open,
         'completed': _isCompleted,
+        if (_isCompleted) 'completionReason': _completionReason.name,
         if (_pendingCompleted != null)
           'pending': _pendingCompleted!.toMap(),
       }),
@@ -77,6 +84,7 @@ class FocusController extends ChangeNotifier {
   int _round = 1;
   bool _open = false;
   bool _isCompleted = false;
+  FocusCompletionReason _completionReason = FocusCompletionReason.none;
   FocusSession? _savedCompletedSession;
   FocusSession? _pendingCompleted;
   bool _awaiting = false;
@@ -87,7 +95,9 @@ class FocusController extends ChangeNotifier {
   DateTime? _startedAt;
   DateTime? _pausedAt;
   Timer? _pauseTimer;
+  int _pauseRemindersSent = 0;
   bool _isAutoEnding = false;
+  bool _disposed = false;
   String _runId = '';
   Timer? _ticker;
   Timer? _heartbeat;
@@ -97,8 +107,11 @@ class FocusController extends ChangeNotifier {
   int _revision = 0;
 
   bool get isCompleted => _isCompleted;
+  FocusCompletionReason get completionReason => _completionReason;
   FocusSession? get savedCompletedSession => _savedCompletedSession;
   DateTime? get pausedAt => _pausedAt;
+  @visibleForTesting
+  int get pauseRemindersSent => _pauseRemindersSent;
 
   int get revision => _revision;
 
@@ -422,7 +435,9 @@ class FocusController extends ChangeNotifier {
     List<String> labelIds = const [],
   }) {
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
     _pausedAt = null;
+    unawaited(NotificationService().cancelFocusPauseNotices());
     _habitId = habitId;
     _labelIds = List<String>.from(labelIds);
     _targetMinutes = targetMinutes;
@@ -432,6 +447,7 @@ class FocusController extends ChangeNotifier {
     _round = 1;
     _open = true;
     _isCompleted = false;
+    _completionReason = FocusCompletionReason.none;
     _savedCompletedSession = null;
     _pendingCompleted = null;
     _accumulated = 0;
@@ -448,13 +464,88 @@ class FocusController extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _pauseLimitLabel() =>
+      pauseTimeout.inMinutes >= 1 ? '${pauseTimeout.inMinutes}' : '<1';
+
   void _armPauseTimer() {
     _cancelPauseTimer();
-    if (!_isBreak && _open) {
-      _pauseTimer = Timer(pauseTimeout, () {
+    if (_disposed || _isBreak || !_open || _isCompleted) return;
+    final pausedAt = _pausedAt;
+    if (pausedAt == null) return;
+
+    final elapsed = DateTime.now().difference(pausedAt);
+    if (elapsed >= pauseTimeout) {
+      _pauseTimer = Timer(Duration.zero, () {
         unawaited(checkPauseTimeout());
       });
+      return;
     }
+
+    if (pauseReminderInterval > Duration.zero &&
+        pauseReminderInterval < pauseTimeout) {
+      final nextMilestone = pauseReminderInterval * (_pauseRemindersSent + 1);
+      if (nextMilestone < pauseTimeout) {
+        final remaining = nextMilestone - elapsed;
+        final delay = remaining.isNegative ? Duration.zero : remaining;
+        _pauseTimer = Timer(delay, () {
+          unawaited(_onPauseReminder());
+        });
+        return;
+      }
+    }
+
+    final remaining = pauseTimeout - elapsed;
+    final delay = remaining.isNegative ? Duration.zero : remaining;
+    _pauseTimer = Timer(delay, () {
+      unawaited(checkPauseTimeout());
+    });
+  }
+
+  bool _isSameActivePause(DateTime pausedAt) =>
+      !_disposed &&
+      _open &&
+      !_isCompleted &&
+      !_isBreak &&
+      _since == null &&
+      _pausedAt == pausedAt;
+
+  Future<void> _onPauseReminder() async {
+    final pausedAt = _pausedAt;
+    if (pausedAt == null || !_isSameActivePause(pausedAt)) return;
+    final elapsed = DateTime.now().difference(pausedAt);
+    if (elapsed >= pauseTimeout) {
+      await checkPauseTimeout();
+      return;
+    }
+
+    final intervalUs = pauseReminderInterval.inMicroseconds;
+    final passedCount = intervalUs > 0
+        ? (elapsed.inMicroseconds ~/ intervalUs)
+        : _pauseRemindersSent + 1;
+    _pauseRemindersSent =
+        passedCount > _pauseRemindersSent ? passedCount : _pauseRemindersSent + 1;
+
+    final milestone = pauseReminderInterval * _pauseRemindersSent;
+    final shownMinutes = elapsed.inMinutes >= milestone.inMinutes
+        ? elapsed.inMinutes
+        : milestone.inMinutes;
+    final minutesText = shownMinutes >= 1 ? '$shownMinutes' : '<1';
+    final limitText = _pauseLimitLabel();
+
+    final strings = await NotificationService().localizations();
+    if (!_isSameActivePause(pausedAt)) return;
+
+    await NotificationService().showFocusPauseReminder(
+      title: strings.focus_pause_reminder_title,
+      body: strings.focus_pause_reminder_body(minutesText, limitText),
+      habitId: _habitId,
+    );
+    if (!_isSameActivePause(pausedAt)) return;
+
+    if (LocalStore.setting('focusPauseReminderSound', true)) {
+      unawaited(FocusAudio.alert(LocalStore.setting('focusAlert', '')));
+    }
+    _armPauseTimer();
   }
 
   void _cancelPauseTimer() {
@@ -464,12 +555,13 @@ class FocusController extends ChangeNotifier {
 
   void pause({DateTime? at}) {
     unawaited(FocusAudio.stopAlert());
-    if (_since == null) return;
+    if (_since == null || !_open || _isCompleted) return;
     final pauseTime = at ?? DateTime.now();
     _accumulated = elapsedAt(pauseTime);
     _since = null;
     _lastSeen = pauseTime;
     _pausedAt = pauseTime;
+    _pauseRemindersSent = 0;
     _stopTicker();
     _stopHeartbeat();
     _armPauseTimer();
@@ -481,9 +573,11 @@ class FocusController extends ChangeNotifier {
   }
 
   void resume({DateTime? at}) {
-    if (_since != null) return;
+    if (_since != null || !_open || _isCompleted) return;
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
     _pausedAt = null;
+    unawaited(NotificationService().cancelFocusPauseNotices());
     _since = at ?? DateTime.now();
     _lastSeen = _since;
     _startTicker();
@@ -505,10 +599,13 @@ class FocusController extends ChangeNotifier {
 
   void reset() {
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
     _pausedAt = null;
+    unawaited(NotificationService().cancelFocusPauseNotices());
     _awaiting = false;
     _switchIn = 0;
     _isCompleted = false;
+    _completionReason = FocusCompletionReason.none;
     _savedCompletedSession = null;
     _pendingCompleted = null;
     unawaited(FocusAudio.stopAlert());
@@ -594,6 +691,7 @@ class FocusController extends ChangeNotifier {
   }
 
   Future<FocusSession?> finishCompleted() async {
+    unawaited(NotificationService().cancelFocusPauseNotices());
     final session = _savedCompletedSession;
     await _clearActive();
     notifyListeners();
@@ -602,7 +700,9 @@ class FocusController extends ChangeNotifier {
 
   Future<void> _clearActive() async {
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
     _pausedAt = null;
+    unawaited(NotificationService().cancelFocusPauseNotices());
     _stopTicker();
     _stopHeartbeat();
     _awaiting = false;
@@ -624,6 +724,7 @@ class FocusController extends ChangeNotifier {
     _round = 1;
     _open = false;
     _isCompleted = false;
+    _completionReason = FocusCompletionReason.none;
     _savedCompletedSession = null;
     _pendingCompleted = null;
     _runId = '';
@@ -678,10 +779,37 @@ class FocusController extends ChangeNotifier {
       );
 
       await _keep(session);
-      await _handOff(session);
-      await _clearActive();
+      final saved = _sessionById(session.id) ?? session;
+      await _handOff(saved);
+      final updated = _sessionById(session.id) ?? saved;
+
+      _isCompleted = true;
+      _completionReason = FocusCompletionReason.pauseTimeout;
+      _pausedAt = null;
+      _since = null;
+      _soundOnPause = false;
+      _accumulated = seconds;
+      _savedCompletedSession = updated;
+      _pendingCompleted = null;
+      _stopTicker();
+      _stopHeartbeat();
+      _persist();
+      _sync();
       notifyListeners();
-      return session;
+
+      final strings = await NotificationService().localizations();
+      await NotificationService().showFocusPauseTimeout(
+        title: strings.focus_pause_timeout_title,
+        body: strings.focus_pause_timeout_body(
+          formatHoursShort(updated.seconds),
+          _pauseLimitLabel(),
+        ),
+        habitId: habitId,
+      );
+      if (!_disposed && LocalStore.setting('focusPauseReminderSound', true)) {
+        unawaited(FocusAudio.alert(LocalStore.setting('focusAlert', '')));
+      }
+      return updated;
     } finally {
       _isAutoEnding = false;
     }
@@ -689,7 +817,9 @@ class FocusController extends ChangeNotifier {
 
   Future<FocusSession?> stop({required bool completed, DateTime? at}) async {
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
     _pausedAt = null;
+    unawaited(NotificationService().cancelFocusPauseNotices());
     if (_isCompleted) return finishCompleted();
     final endedAt = at ?? DateTime.now();
     final dropped = isPomodoro &&
@@ -738,7 +868,9 @@ class FocusController extends ChangeNotifier {
 
   Future<void> _finishNaturally() async {
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
     _pausedAt = null;
+    unawaited(NotificationService().cancelFocusPauseNotices());
     _stopTicker();
     _stopHeartbeat();
     _awaiting = false;
@@ -762,6 +894,7 @@ class FocusController extends ChangeNotifier {
       labelIds: [..._labelIds],
     );
     _isCompleted = true;
+    _completionReason = FocusCompletionReason.natural;
     _savedCompletedSession = session;
     _pendingCompleted = session;
     _accumulated = seconds;
@@ -787,6 +920,8 @@ class FocusController extends ChangeNotifier {
 
   void _advancePhase() {
     _cancelPauseTimer();
+    _pauseRemindersSent = 0;
+    _completionReason = FocusCompletionReason.none;
     _pausedAt = null;
     final endedAt = _lastSeen = DateTime.now();
     if (!_isBreak) {
@@ -1600,6 +1735,7 @@ class FocusController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _cancelPauseTimer();
     _stopTicker();
     _stopHeartbeat();

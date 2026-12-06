@@ -873,19 +873,27 @@ void main() {
       addTearDown(focus.dispose);
 
       focus.start(habitId: 'h1', targetMinutes: 25);
-      final pauseTime = DateTime.now().subtract(const Duration(minutes: 5));
+      focus.pause(at: DateTime.now().add(const Duration(minutes: 5)));
+      focus.resume(at: DateTime.now().subtract(const Duration(seconds: 5)));
+      final pauseTime = DateTime.now();
       focus.pause(at: pauseTime);
       expect(focus.isActive, isTrue);
       expect(focus.pausedAt, pauseTime);
 
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
-      expect(focus.isActive, isFalse);
+      expect(focus.isActive, isTrue);
+      expect(focus.isCompleted, isTrue);
+      expect(focus.completionReason, FocusCompletionReason.pauseTimeout);
       expect(focus.pausedAt, isNull);
       expect(credits.length, 1);
       final sessions = LocalStore.readFocusSessions();
       expect(sessions.length, 1);
       expect(sessions.single.endedAt, pauseTime);
+      expect(focus.savedCompletedSession?.id, sessions.single.id);
+
+      await focus.finishCompleted();
+      expect(focus.isActive, isFalse);
     });
 
     test('auto-end uses pause timestamp, excludes timeout interval, preserves earlier pauses, and credits once', () async {
@@ -894,8 +902,8 @@ void main() {
       focus.onRoundSaved = (s) async => credits.add(s.id);
       addTearDown(focus.dispose);
 
-      final t0 = DateTime(2026, 11, 1, 10, 0);
       focus.start(habitId: 'coding', targetMinutes: 60);
+      final t0 = DateTime.now().add(const Duration(milliseconds: 50));
 
       final t1 = t0.add(const Duration(minutes: 10));
       focus.pause(at: t1);
@@ -916,10 +924,17 @@ void main() {
       expect(session.spanSeconds, 1500);
       expect(session.pauseSeconds, 300);
       expect(credits, [session.id]);
+      expect(focus.isActive, isTrue);
+      expect(focus.isCompleted, isTrue);
+      expect(focus.completionReason, FocusCompletionReason.pauseTimeout);
+      expect(focus.pausedAt, isNull);
+      expect(focus.savedCompletedSession?.id, session.id);
 
       final duplicate = await focus.checkPauseTimeout(now: tNow.add(const Duration(minutes: 10)));
       expect(duplicate, isNull);
       expect(credits.length, 1);
+
+      await focus.finishCompleted();
       expect(focus.isActive, isFalse);
     });
 
@@ -928,11 +943,11 @@ void main() {
       addTearDown(focus.dispose);
 
       focus.start(habitId: 'writing', targetMinutes: 30);
-      final pausedTime = DateTime.now().subtract(const Duration(minutes: 10));
-      focus.pause(at: pausedTime);
-      expect(focus.pausedAt, pausedTime);
+      focus.pause(at: DateTime.now().add(const Duration(minutes: 2)));
+      final pausedTime = focus.pausedAt;
+      expect(pausedTime, isNotNull);
 
-      focus.resume();
+      focus.resume(at: DateTime.now().subtract(const Duration(minutes: 36)));
       expect(focus.pausedAt, isNull);
       expect(focus.isRunning, isTrue);
 
@@ -943,11 +958,21 @@ void main() {
       final autoEnded = await focus.checkPauseTimeout(now: DateTime.now());
       expect(autoEnded, isNotNull);
       expect(autoEnded!.endedAt, secondPause);
+      expect(focus.isActive, isTrue);
+      expect(focus.isCompleted, isTrue);
+      expect(focus.completionReason, FocusCompletionReason.pauseTimeout);
+      expect(focus.pausedAt, isNull);
+      expect(focus.savedCompletedSession?.id, autoEnded.id);
+
+      await focus.finishCompleted();
       expect(focus.isActive, isFalse);
     });
 
     test('no auto-end for paused break phases', () async {
-      final focus = FocusController(pauseTimeout: const Duration(milliseconds: 50));
+      final focus = FocusController(
+        pauseReminderInterval: const Duration(milliseconds: 20),
+        pauseTimeout: const Duration(milliseconds: 50),
+      );
       addTearDown(focus.dispose);
 
       focus.start(habitId: 'read', targetMinutes: 25, breakMinutes: 5);
@@ -960,6 +985,76 @@ void main() {
       );
       expect(result, isNull);
       expect(focus.isActive, isTrue);
+      expect(focus.pauseRemindersSent, 0);
+    });
+
+    test('pause fires intermediate reminder milestones before auto-end and resets on resume', () async {
+      final focus = FocusController(
+        pauseReminderInterval: const Duration(milliseconds: 60),
+        pauseTimeout: const Duration(milliseconds: 170),
+      );
+      addTearDown(focus.dispose);
+
+      focus.start(habitId: 'study', targetMinutes: 25);
+      focus.pause(at: DateTime.now().add(const Duration(minutes: 2)));
+      focus.resume(at: DateTime.now().subtract(const Duration(seconds: 5)));
+      focus.pause(at: DateTime.now());
+
+      await Future<void>.delayed(const Duration(milliseconds: 85));
+      expect(focus.pauseRemindersSent, 1);
+      expect(focus.isCompleted, isFalse);
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(focus.pauseRemindersSent, 2);
+      expect(focus.isCompleted, isFalse);
+
+      await Future<void>.delayed(const Duration(milliseconds: 65));
+      expect(focus.isActive, isTrue);
+      expect(focus.isCompleted, isTrue);
+      expect(focus.completionReason, FocusCompletionReason.pauseTimeout);
+      expect(focus.pauseRemindersSent, 2);
+      expect(focus.savedCompletedSession, isNotNull);
+
+      await focus.finishCompleted();
+      expect(focus.isActive, isFalse);
+      expect(focus.pauseRemindersSent, 0);
+
+      focus.start(habitId: 'study', targetMinutes: 25);
+      focus.pause(at: DateTime.now());
+      await Future<void>.delayed(const Duration(milliseconds: 85));
+      expect(focus.pauseRemindersSent, 1);
+
+      focus.resume();
+      expect(focus.pauseRemindersSent, 0);
+      expect(focus.isCompleted, isFalse);
+    });
+
+    test('pause timeout with less than 30 seconds clears active immediately', () async {
+      final focus = FocusController(pauseTimeout: const Duration(minutes: 30));
+      addTearDown(focus.dispose);
+
+      focus.start(habitId: 'short', targetMinutes: 25);
+      focus.pause(at: DateTime.now());
+
+      final result = await focus.checkPauseTimeout(
+        now: DateTime.now().add(const Duration(minutes: 31)),
+      );
+      expect(result, isNull);
+      expect(focus.isActive, isFalse);
+      expect(focus.isCompleted, isFalse);
+      expect(focus.completionReason, FocusCompletionReason.none);
+      expect(LocalStore.readFocusSessions(), isEmpty);
+    });
+
+    test('focusPauseReminderSound defaults to true and persists updates', () async {
+      var settings = SettingsController();
+      expect(settings.focusPauseReminderSound, isTrue);
+
+      await settings.setFocusPauseReminderSound(false);
+      await coldStart();
+
+      settings = SettingsController();
+      expect(settings.focusPauseReminderSound, isFalse);
     });
   });
 }

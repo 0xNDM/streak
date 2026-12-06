@@ -1492,5 +1492,29 @@
   "focus_no_archived_labels": "No archived labels",
   "focus_recent_sessions_editable": "Recent Sessions (Editable)",
   "focus_editable_12h_hint": "Edit labels and duration within 12h of completion",
-  "focus_no_editable_sessions": "No editable sessions in the past 12 hours"
+  "focus_no_editable_sessions": "No editable sessions in the past 12 hours",
+  "focus_pause_reminder_sound": "Pause reminder sound",
+  "focus_pause_reminder_sound_sub": "Play an alert sound for 10m pause reminders and auto-end",
+  "focus_pause_reminder_title": "Session paused",
+  "focus_pause_reminder_body": "Paused for {minutes}m. Session auto-ends at {limit}m.",
+  "@focus_pause_reminder_body": {
+    "placeholders": {
+      "minutes": { "type": "String" },
+      "limit": { "type": "String" }
+    }
+  },
+  "focus_pause_timeout_title": "Focus session auto-ended",
+  "focus_pause_timeout_body": "Saved {duration} before the {limit}m pause limit.",
+  "@focus_pause_timeout_body": {
+    "placeholders": {
+      "duration": { "type": "String" },
+      "limit": { "type": "String" }
+    }
+  },
+  "focus_completed_pause_timeout_note": "Ended automatically after {limit}m pause",
+  "@focus_completed_pause_timeout_note": {
+    "placeholders": {
+      "limit": { "type": "String" }
+    }
+  }
 }
