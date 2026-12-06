@@ -521,7 +521,11 @@ class _NewLabelDialogState extends State<_NewLabelDialog> {
     super.initState();
     _field = TextEditingController(text: widget.initialName ?? '');
     _colorCustomized = widget.initialColor != null;
-    _parentId = widget.initialParentId;
+    final initialParent = widget.initialParentId;
+    _parentId = initialParent != null &&
+            widget.parents.any((parent) => parent.id == initialParent)
+        ? initialParent
+        : null;
     _color = widget.initialColor ?? _defaultColorForParent(_parentId);
     _hexField = TextEditingController(text: _hexFor(_color));
   }

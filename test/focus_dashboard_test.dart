@@ -696,4 +696,57 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('Editing an orphaned sub-label with an archived parent does not throw',
+      (tester) async {
+    await tester.runAsync(() async {
+      await LocalStore.writeFocusLabels(const [
+        FocusLabel(
+          id: 'p-old',
+          name: 'Archived Parent',
+          colorValue: 0xFF3B82F6,
+          archived: true,
+        ),
+        FocusLabel(
+          id: 'c-orphan',
+          name: 'Orphan Task',
+          colorValue: 0xFF10B981,
+          parentId: 'p-old',
+        ),
+        FocusLabel(
+          id: 'p-active',
+          name: 'Active Parent',
+          colorValue: 0xFFEC4899,
+        ),
+      ]);
+    });
+
+    await pumpScreen(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () {
+              final focus = context.read<FocusController>();
+              showCreateOrEditLabelDialog(
+                context,
+                labelToEdit: focus.labelById('c-orphan'),
+              );
+            },
+            child: const Text('Edit Orphan'),
+          ),
+        ),
+      ),
+    );
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Edit Orphan'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Orphan Task'), findsOneWidget);
+    expect(find.text('No parent'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
