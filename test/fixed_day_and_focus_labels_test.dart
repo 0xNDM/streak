@@ -128,5 +128,18 @@ void main() {
       expect(stats.perLabel, {'maths': 70 * 60, 'physics': 50 * 60});
       expect(stats.labelRanking.first.key, 'maths');
     });
+
+    test('splits multi-label session equally in perLabel while keeping 100% in perHabit', () {
+      final stats = FocusStats.compute(
+        sessions: [
+          _session('multi', labelIds: const ['maths', 'physics'], minutes: 180),
+        ],
+        range: FocusRange.week,
+        now: DateTime(2026, 8, 12, 18),
+        weekStart: DateTime.monday,
+      );
+      expect(stats.perLabel, {'maths': 5400, 'physics': 5400});
+      expect(stats.perHabit['study'], 10800);
+    });
   });
 }

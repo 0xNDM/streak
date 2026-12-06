@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:streak/core/database/local_store.dart';
 import 'package:streak/features/focus/data/focus_label.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_stats.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_analytics_widgets.dart';
 
@@ -108,41 +109,48 @@ void main() {
       final focus = _controller();
       final base = DateTime(2026, 11, 1, 12, 0);
 
-      // Session 1: Nov 1, 10:00 (1 hour = 3600s), labels: ['dev', 'flutter']
-      await focus.saveSession(
+      // Session 1: Nov 1, 10:00 (1 hour = 3600s), labels: ['dev', 'flutter'] -> 1800s each
+      await LocalStore.writeFocusSession(
         FocusSession(
           id: 's1',
           startedAt: base.subtract(const Duration(hours: 2)),
           endedAt: base.subtract(const Duration(hours: 1)),
           targetMinutes: 60,
+          pauseSeconds: 0,
+          completed: true,
           habitId: 'h1',
           labelIds: const ['dev', 'flutter'],
         ),
       );
 
-      // Session 2: Nov 1, 11:00 (30 min = 1800s), labels: ['dev']
-      await focus.saveSession(
+      // Session 2: Nov 1, 11:00 (30 min = 1800s), labels: ['dev'] -> +1800s
+      await LocalStore.writeFocusSession(
         FocusSession(
           id: 's2',
           startedAt: base.subtract(const Duration(hours: 1)),
           endedAt: base.subtract(const Duration(minutes: 30)),
           targetMinutes: 30,
+          pauseSeconds: 0,
+          completed: true,
           habitId: 'h1',
           labelIds: const ['dev'],
         ),
       );
 
       // Session 3: Oct 20 (outside range)
-      await focus.saveSession(
+      await LocalStore.writeFocusSession(
         FocusSession(
           id: 's3',
           startedAt: DateTime(2026, 10, 20, 10, 0),
           endedAt: DateTime(2026, 10, 20, 11, 0),
           targetMinutes: 60,
+          pauseSeconds: 0,
+          completed: true,
           habitId: 'h1',
           labelIds: const ['design'],
         ),
       );
+      focus.reload();
 
       final rangeStart = DateTime(2026, 11, 1, 0, 0);
       final rangeEnd = DateTime(2026, 11, 2, 0, 0);
@@ -150,16 +158,83 @@ void main() {
       final ranking = focus.labelRankingForRange(rangeStart, rangeEnd);
       expect(ranking.length, 2);
       expect(ranking[0].key, 'dev');
-      expect(ranking[0].value, 5400); // 3600 + 1800
+      expect(ranking[0].value, 3600); // 1800 + 1800
       expect(ranking[1].key, 'flutter');
-      expect(ranking[1].value, 3600);
+      expect(ranking[1].value, 1800);
 
       final analysis = focus.labelAnalysisForRange(rangeStart, rangeEnd);
       expect(analysis.totalSessions, 2);
       expect(analysis.totalPeriodSeconds, 5400); // 3600 + 1800
-      expect(analysis.secondsByLabel['dev'], 5400);
-      expect(analysis.secondsByLabel['flutter'], 3600);
+      expect(analysis.secondsByLabel['dev'], 3600);
+      expect(analysis.secondsByLabel['flutter'], 1800);
       expect(analysis.secondsByLabel['design'], isNull);
+      expect(analysis.sessionCountByLabel['dev'], 2);
+      expect(analysis.sessionCountByLabel['flutter'], 1);
+      expect(analysis.sessionCountByLabel['design'], isNull);
+    });
+
+    test('splits 3-hour 2-label habit session equally and preserves odd seconds without duplicate inflation', () async {
+      final focus = _controller();
+
+      // 3-hour (10800s) 2-label session with habitId: 'h1' -> 1h 30m (5400s) each
+      await LocalStore.writeFocusSession(
+        FocusSession(
+          id: 's-3h',
+          startedAt: DateTime(2026, 11, 1, 9, 0),
+          endedAt: DateTime(2026, 11, 1, 12, 0),
+          targetMinutes: 180,
+          pauseSeconds: 0,
+          completed: true,
+          habitId: 'h1',
+          labelIds: const ['dev', 'design'],
+        ),
+      );
+      focus.reload();
+
+      final threeHourRange = focus.labelAnalysisForRange(
+        DateTime(2026, 11, 1),
+        DateTime(2026, 11, 2),
+      );
+      expect(threeHourRange.totalPeriodSeconds, 10800);
+      expect(threeHourRange.secondsByLabel['dev'], 5400);
+      expect(threeHourRange.secondsByLabel['design'], 5400);
+      expect(threeHourRange.sessionCountByLabel['dev'], 1);
+      expect(threeHourRange.sessionCountByLabel['design'], 1);
+
+      // Odd-second (100s) session across 3 unique labels with duplicates & whitespace
+      await LocalStore.writeFocusSession(
+        FocusSession(
+          id: 's-100s',
+          startedAt: DateTime(2026, 11, 3, 10, 0, 0),
+          endedAt: DateTime(2026, 11, 3, 10, 1, 40),
+          targetMinutes: 2,
+          pauseSeconds: 0,
+          completed: true,
+          habitId: 'h1',
+          labelIds: const ['a', ' b ', 'a', '', 'c'],
+        ),
+      );
+      focus.reload();
+
+      final oddRange = focus.labelAnalysisForRange(
+        DateTime(2026, 11, 3),
+        DateTime(2026, 11, 4),
+      );
+      expect(oddRange.totalPeriodSeconds, 100);
+      expect(oddRange.secondsByLabel, {'a': 34, 'b': 33, 'c': 33});
+      expect(
+        oddRange.secondsByLabel.values.fold<int>(0, (sum, v) => sum + v),
+        100,
+      );
+      expect(oddRange.sessionCountByLabel, {'a': 1, 'b': 1, 'c': 1});
+
+      expect(
+        splitDurationAcrossLabels(100, const ['a', ' b ', 'a', ' ', 'c']),
+        {'a': 34, 'b': 33, 'c': 33},
+      );
+      expect(splitDurationAcrossLabels(0, const ['a', 'b']), isEmpty);
+      expect(splitDurationAcrossLabels(60, const ['', '   ']), isEmpty);
+      expect(splitDurationAcrossLabels(90, const ['solo']), {'solo': 90});
     });
   });
 

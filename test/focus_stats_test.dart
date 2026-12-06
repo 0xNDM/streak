@@ -628,4 +628,39 @@ void main() {
       expect(stats.longestDaySeconds, 3600);
     });
   });
+
+  group('Multi-label splitting with strict habit isolation', () {
+    test('perLabel splits 3h equally while perHabit retains 100% of focused time', () {
+      final threeHourMultiLabel = FocusSession(
+        id: 'multi-3h',
+        habitId: 'h1',
+        targetMinutes: 180,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: DateTime(2026, 8, 12, 9, 0),
+        endedAt: DateTime(2026, 8, 12, 12, 0),
+        labelIds: const ['deep', 'code'],
+      );
+      final singleLabel = FocusSession(
+        id: 'single-30m',
+        habitId: 'h2',
+        targetMinutes: 30,
+        pauseSeconds: 0,
+        completed: true,
+        startedAt: DateTime(2026, 8, 12, 13, 0),
+        endedAt: DateTime(2026, 8, 12, 13, 30),
+        labelIds: const ['read'],
+      );
+
+      final stats = _stats([threeHourMultiLabel, singleLabel]);
+
+      expect(stats.perHabit['h1'], 10800);
+      expect(stats.perHabit['h2'], 1800);
+      expect(stats.perLabel, {
+        'deep': 5400,
+        'code': 5400,
+        'read': 1800,
+      });
+    });
+  });
 }

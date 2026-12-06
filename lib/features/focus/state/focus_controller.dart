@@ -1771,9 +1771,14 @@ class FocusController extends ChangeNotifier {
       if (!dt.isBefore(from) && dt.isBefore(to)) {
         totalPeriodSec += session.seconds;
         totalSess++;
-        for (final labelId in session.labelIds) {
-          if (labelId.isNotEmpty) {
-            secondsMap[labelId] = (secondsMap[labelId] ?? 0) + session.seconds;
+        splitDurationAcrossLabels(session.seconds, session.labelIds)
+            .forEach((labelId, share) {
+          secondsMap[labelId] = (secondsMap[labelId] ?? 0) + share;
+        });
+        final seenLabels = <String>{};
+        for (final rawLabelId in session.labelIds) {
+          final labelId = rawLabelId.trim();
+          if (labelId.isNotEmpty && seenLabels.add(labelId)) {
             countMap[labelId] = (countMap[labelId] ?? 0) + 1;
           }
         }

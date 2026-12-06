@@ -4,6 +4,35 @@ import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
 import 'package:streak/features/focus/data/focus_timeframe.dart';
 
+/// Splits [totalSeconds] equally across unique, trimmed, non-empty [labelIds]
+/// while preserving insertion order and distributing remainder seconds (+1s) to
+/// the earliest labels so the sum of returned values always equals [totalSeconds].
+Map<String, int> splitDurationAcrossLabels(
+  int totalSeconds,
+  Iterable<String> labelIds,
+) {
+  if (totalSeconds <= 0) return const {};
+
+  final unique = <String>[];
+  final seen = <String>{};
+  for (final rawId in labelIds) {
+    final id = rawId.trim();
+    if (id.isNotEmpty && seen.add(id)) {
+      unique.add(id);
+    }
+  }
+
+  if (unique.isEmpty) return const {};
+  if (unique.length == 1) return {unique.first: totalSeconds};
+
+  final count = unique.length;
+  final base = totalSeconds ~/ count;
+  final remainder = totalSeconds % count;
+  return {
+    for (var i = 0; i < count; i++) unique[i]: base + (i < remainder ? 1 : 0),
+  };
+}
+
 enum FocusRange { week, month, year }
 
 @immutable
@@ -265,11 +294,9 @@ class FocusStats {
       perHabit[session.habitId] =
           (perHabit[session.habitId] ?? 0) + sec;
 
-      for (final labelId in session.labelIds) {
-        if (labelId.isNotEmpty) {
-          perLabel[labelId] = (perLabel[labelId] ?? 0) + sec;
-        }
-      }
+      splitDurationAcrossLabels(sec, session.labelIds).forEach((labelId, share) {
+        perLabel[labelId] = (perLabel[labelId] ?? 0) + share;
+      });
     }
 
     // Longest day
