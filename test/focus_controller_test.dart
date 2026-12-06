@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:streak/core/database/local_store.dart';
+import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/settings/state/settings_controller.dart';
@@ -1055,6 +1056,152 @@ void main() {
 
       settings = SettingsController();
       expect(settings.focusPauseReminderSound, isFalse);
+    });
+
+    test('Flowtime rolls over at 4 AM cutoff, saves pre-cutoff session, and restarts from 00:00', () async {
+      AppClock.cutoffHour = 4;
+      addTearDown(() => AppClock.cutoffHour = 0);
+
+      final credits = <String>[];
+      final focus = _controller();
+      focus.onRoundSaved = (s) async => credits.add(s.id);
+
+      final tStart = DateTime(2026, 11, 2, 3, 20);
+      final tBorder = DateTime(2026, 11, 2, 4, 0);
+      final tEnd = DateTime(2026, 11, 2, 4, 10);
+
+      focus.start(habitId: 'flow', targetMinutes: 0, at: tStart);
+      final rolled = await focus.checkDayRollover(now: tBorder);
+
+      expect(rolled, isTrue);
+      expect(focus.isActive, isTrue);
+      expect(focus.isCompleted, isFalse);
+      expect(focus.isRunning, isTrue);
+      expect(focus.elapsedAt(tBorder), 0);
+      expect(focus.elapsedAt(tEnd), 600);
+
+      // Duplicate check at same moment must be idempotent.
+      expect(await focus.checkDayRollover(now: tEnd), isFalse);
+
+      final second = await focus.stop(completed: true, at: tEnd);
+      expect(second, isNotNull);
+
+      final sessions = LocalStore.readFocusSessions();
+      expect(sessions.length, 2);
+      expect(credits.length, 2);
+
+      final pre = sessions.first;
+      expect(pre.startedAt, tStart);
+      expect(pre.endedAt, tBorder);
+      expect(pre.seconds, 2400);
+      expect(pre.completed, isTrue);
+      expect(pre.countedOn, DateTime(2026, 11, 1));
+
+      expect(second!.startedAt, tBorder);
+      expect(second.endedAt, tEnd);
+      expect(second.seconds, 600);
+      expect(second.completed, isTrue);
+      expect(second.countedOn, DateTime(2026, 11, 2));
+    });
+
+    test('Countdown rolls over at 4 AM cutoff and carries remaining seconds without double counting', () async {
+      AppClock.cutoffHour = 4;
+      addTearDown(() => AppClock.cutoffHour = 0);
+
+      final credits = <String>[];
+      final focus = _controller();
+      focus.onRoundSaved = (s) async => credits.add(s.id);
+
+      final tStart = DateTime(2026, 11, 2, 3, 40);
+      final tBorder = DateTime(2026, 11, 2, 4, 0);
+      final tFinish = DateTime(2026, 11, 2, 4, 40);
+
+      focus.start(habitId: 'deep', targetMinutes: 60, at: tStart);
+      final rolled = await focus.checkDayRollover(now: tBorder);
+
+      expect(rolled, isTrue);
+      expect(focus.isActive, isTrue);
+      expect(focus.isCompleted, isFalse);
+      expect(focus.targetSeconds, 2400);
+      expect(focus.elapsedAt(tBorder), 0);
+      expect(focus.elapsedAt(tFinish), 2400);
+
+      final finished = await focus.completeNaturallyForTest(at: tFinish);
+      expect(finished, isNotNull);
+      expect(focus.isCompleted, isTrue);
+
+      final sessions = LocalStore.readFocusSessions();
+      expect(sessions.length, 2);
+      expect(credits.length, 2);
+
+      final pre = sessions.first;
+      expect(pre.startedAt, tStart);
+      expect(pre.endedAt, tBorder);
+      expect(pre.seconds, 1200);
+      expect(pre.completed, isFalse);
+      expect(pre.countedOn, DateTime(2026, 11, 1));
+
+      expect(finished!.startedAt, tBorder);
+      expect(finished.endedAt, tFinish);
+      expect(finished.seconds, 2400);
+      expect(finished.completed, isTrue);
+      expect(finished.countedOn, DateTime(2026, 11, 2));
+      expect(pre.seconds + finished.seconds, 3600);
+    });
+
+    test('resuming after crossing 4 AM cutoff splits pre-cutoff paused session and carries remaining countdown', () async {
+      AppClock.cutoffHour = 4;
+      addTearDown(() => AppClock.cutoffHour = 0);
+
+      final focus = _controller();
+      final tStart = DateTime(2026, 11, 2, 3, 30);
+      final tPause = DateTime(2026, 11, 2, 3, 55);
+      final tResume = DateTime(2026, 11, 2, 4, 5);
+      final tFinish = DateTime(2026, 11, 2, 4, 40);
+
+      focus.start(habitId: 'read', targetMinutes: 60, at: tStart);
+      focus.pause(at: tPause);
+
+      // Still paused past 4 AM (<30m timeout) waits until resume.
+      expect(await focus.checkDayRollover(now: tResume), isFalse);
+
+      focus.resume(at: tResume);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(focus.isRunning, isTrue);
+      expect(focus.targetSeconds, 2100);
+      expect(focus.elapsedAt(tFinish), 2100);
+
+      final second = await focus.completeNaturallyForTest(at: tFinish);
+      final sessions = LocalStore.readFocusSessions();
+      expect(sessions.length, 2);
+      expect(sessions.first.startedAt, tStart);
+      expect(sessions.first.endedAt, tPause);
+      expect(sessions.first.seconds, 1500);
+      expect(sessions.first.countedOn, DateTime(2026, 11, 1));
+      expect(second!.seconds, 2100);
+      expect(second.countedOn, DateTime(2026, 11, 2));
+    });
+
+    test('refreshDay invalidates cached logical-day buckets when cutoffHour changes', () async {
+      AppClock.cutoffHour = 0;
+      addTearDown(() => AppClock.cutoffHour = 0);
+
+      final focus = _controller();
+      await focus.addSession(
+        habitId: 'late',
+        startedAt: DateTime(2026, 11, 2, 2, 0),
+        minutes: 30,
+      );
+
+      expect(focus.secondsForDay(DateTime(2026, 11, 2)), 1800);
+      expect(focus.secondsForDay(DateTime(2026, 11, 1)), 0);
+
+      AppClock.cutoffHour = 4;
+      focus.refreshDay();
+
+      expect(focus.secondsForDay(DateTime(2026, 11, 2)), 0);
+      expect(focus.secondsForDay(DateTime(2026, 11, 1)), 1800);
     });
   });
 }

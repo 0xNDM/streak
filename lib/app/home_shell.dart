@@ -68,6 +68,8 @@ class _HomeShellState extends State<HomeShell>
   Timer? _nextDay;
   DateTime? _leftAt;
   bool _replayDue = false;
+  late final SettingsController _settings;
+  late int _lastCutoff;
 
   static const _awayForReplay = Duration(minutes: 5);
 
@@ -84,10 +86,23 @@ class _HomeShellState extends State<HomeShell>
     _toSettings.addListener(_openSettings);
     final focus = context.read<FocusController>();
     final habits = context.read<HabitsController>();
+    _settings = context.read<SettingsController>();
+    _lastCutoff = _settings.dayCutoff;
+    _settings.addListener(_onSettingsChanged);
     focus.onRoundSaved =
         (session) => creditFocusRound(habits, focus, session);
     unawaited(focus.recoverIfNeeded());
     unawaited(DesktopWindow.installCloseHandler(_handleCloseRequest));
+    _waitForNextDay();
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    final cutoff = _settings.dayCutoff;
+    if (cutoff == _lastCutoff) return;
+    _lastCutoff = cutoff;
+    context.read<FocusController>().refreshDay();
+    context.read<HabitsController>().refresh();
     _waitForNextDay();
   }
 
@@ -130,13 +145,24 @@ class _HomeShellState extends State<HomeShell>
 
   void _waitForNextDay() {
     _nextDay?.cancel();
-    final end = AppClock.today()
-        .addDays(1)
-        .add(Duration(hours: AppClock.cutoffHour, seconds: 1));
-    _nextDay = Timer(end.difference(DateTime.now()), () {
+    final nextDay = AppClock.today().addDays(1);
+    final end = DateTime(
+      nextDay.year,
+      nextDay.month,
+      nextDay.day,
+      AppClock.cutoffHour,
+      0,
+      1,
+    );
+    final raw = end.difference(DateTime.now());
+    final delay = raw <= Duration.zero ? const Duration(seconds: 1) : raw;
+    _nextDay = Timer(delay, () {
       if (!mounted) return;
+      final focus = context.read<FocusController>();
       context.read<HabitsController>().refresh();
       context.read<TodosController>().reload();
+      unawaited(focus.checkDayRollover());
+      focus.refreshDay();
       _waitForNextDay();
     });
   }
@@ -144,6 +170,7 @@ class _HomeShellState extends State<HomeShell>
   @override
   void dispose() {
     _nextDay?.cancel();
+    _settings.removeListener(_onSettingsChanged);
     _swap.dispose();
     _compact.dispose();
     _toSettings.removeListener(_openSettings);
@@ -265,7 +292,14 @@ class _HomeShellState extends State<HomeShell>
       habits.refresh().then((_) => HomeWidgetService.sync(habits.asMap));
       context.read<TodosController>().refresh();
       drainFocusActions();
-      unawaited(context.read<FocusController>().checkPauseTimeout());
+      final focus = context.read<FocusController>();
+      unawaited(
+        focus.checkPauseTimeout().then((_) {
+          if (mounted) return focus.checkDayRollover();
+          return false;
+        }),
+      );
+      focus.refreshDay();
       context.read<SettingsController>().runAutoBackup();
       _waitForNextDay();
     }
