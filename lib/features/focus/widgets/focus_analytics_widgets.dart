@@ -271,22 +271,29 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
     final rangeText =
         '${formatRange.format(start)} – ${formatRange.format(end)}, ${start.year}';
 
-    // Group sessions by day of week
+    // Group slices by logical day of week
     final days = List.generate(7, (i) => start.add(Duration(days: i)));
+    final slicesByDayKey = <String, List<FocusSession>>{};
+    for (final session in widget.sessions) {
+      for (final slice in session.slices()) {
+        slicesByDayKey.putIfAbsent(slice.countedOn.dayKey, () => []).add(slice);
+      }
+    }
+
     final sessionsByDay = <int, List<FocusSession>>{};
     var weekTotalSeconds = 0;
 
     for (var i = 0; i < 7; i++) {
       final dayKey = days[i].dayKey;
-      final daySessions = widget.sessions
-          .where((s) => s.countedOn.dayKey == dayKey)
-          .toList()
+      final daySessions = (slicesByDayKey[dayKey] ?? <FocusSession>[])
         ..sort((a, b) => a.startedAt.compareTo(b.startedAt));
       sessionsByDay[i] = daySessions;
       for (final s in daySessions) {
         weekTotalSeconds += s.seconds;
       }
     }
+    final cutoffHour = AppClock.cutoffHour;
+    final timelineLabels = logicalTimelineLabels(cutoffHour);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -464,15 +471,7 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    for (final t in const [
-                      '00:00',
-                      '04:00',
-                      '08:00',
-                      '12:00',
-                      '16:00',
-                      '20:00',
-                      '24:00',
-                    ])
+                    for (final t in timelineLabels)
                       Text(
                         t,
                         style: TextStyle(
@@ -508,6 +507,7 @@ class _WeeklyContinuousTimelineState extends State<WeeklyContinuousTimeline> {
               focus: focus,
               habits: habits,
               defaultAccent: widget.accent,
+              cutoffHour: cutoffHour,
             ),
             if (i < 6) const SizedBox(height: 8),
           ],
@@ -524,6 +524,7 @@ class _DailyTrackRow extends StatelessWidget {
     required this.focus,
     required this.habits,
     required this.defaultAccent,
+    required this.cutoffHour,
   });
 
   final DateTime date;
@@ -531,6 +532,7 @@ class _DailyTrackRow extends StatelessWidget {
   final FocusController focus;
   final HabitsController habits;
   final Color defaultAccent;
+  final int cutoffHour;
 
   String _formatDayTotal(int seconds) {
     if (seconds <= 0) return '0m';
@@ -640,11 +642,11 @@ class _DailyTrackRow extends StatelessWidget {
     double totalWidth,
   ) {
     if (totalWidth <= 4.0) return const SizedBox.shrink();
-    final start = session.startedAt;
-    final startMinutes = start.hour * 60 + start.minute;
+    final start = session.startedAt.toLocal();
+    final startMinutes = logicalMinutesFromCutoff(start, cutoffHour);
     final spanSeconds = math.max(
       session.seconds,
-      session.endedAt.difference(start).inSeconds,
+      session.endedAt.toLocal().difference(start).inSeconds,
     );
     final spanMinutes = (spanSeconds / 60).clamp(1.0, 1440.0);
 
@@ -662,7 +664,7 @@ class _DailyTrackRow extends StatelessWidget {
     final pillAlpha = computeIntensityAlpha(session.intensityPercent);
 
     final timeFormat = DateFormat('HH:mm');
-    final endTime = session.endedAt;
+    final endTime = session.endedAt.toLocal();
     final timeStr =
         '${timeFormat.format(start)} – ${timeFormat.format(endTime)}';
     final habitTitle = habit?.name ?? context.l10n.focus;
@@ -723,6 +725,24 @@ class _DailyTrackRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Returns the 7 evenly-spaced 4-hour time labels starting at [cutoffHour].
+List<String> logicalTimelineLabels(int cutoffHour) {
+  final normalizedCutoff = ((cutoffHour % 24) + 24) % 24;
+  return List.generate(7, (i) {
+    if (i == 6 && normalizedCutoff == 0) return '24:00';
+    final hour = (normalizedCutoff + i * 4) % 24;
+    return '${hour.toString().padLeft(2, '0')}:00';
+  });
+}
+
+/// Returns minutes elapsed since [cutoffHour]:00 for [moment]'s local time-of-day.
+int logicalMinutesFromCutoff(DateTime moment, int cutoffHour) {
+  final local = moment.toLocal();
+  final normalizedCutoff = ((cutoffHour % 24) + 24) % 24;
+  return ((local.hour * 60 + local.minute) - normalizedCutoff * 60 + 1440) %
+      1440;
 }
 
 /// Computes session pill opacity based on focus intensity (0-100%).

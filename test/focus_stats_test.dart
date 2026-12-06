@@ -213,4 +213,54 @@ void main() {
     expect(stats.currentStreak, 1);
     expect(stats.longestStreak, 1);
   });
+
+  test('slices split across cutoffHour = 4 with pauses credit both days and preserve totals', () {
+    addTearDown(() => AppClock.cutoffHour = 0);
+    AppClock.cutoffHour = 4;
+
+    final session = FocusSession(
+      id: 'split-pause',
+      habitId: 'a',
+      targetMinutes: 50,
+      pauseSeconds: 1200, // 20 min pause over 70 min span -> 50 min focus
+      completed: true,
+      startedAt: DateTime(2026, 8, 11, 3, 0),
+      endedAt: DateTime(2026, 8, 11, 4, 10),
+    );
+
+    final pieces = session.slices();
+    expect(pieces.length, 2);
+    expect(pieces[0].countedOn, DateTime(2026, 8, 10));
+    expect(pieces[1].countedOn, DateTime(2026, 8, 11));
+    expect(pieces[0].seconds, greaterThan(0));
+    expect(pieces[1].seconds, greaterThan(0));
+    expect(pieces[0].seconds, 2571);
+    expect(pieces[1].seconds, 429);
+    expect(pieces.fold<int>(0, (sum, p) => sum + p.seconds), session.seconds);
+    expect(
+      pieces.fold<int>(0, (sum, p) => sum + p.pauseSeconds),
+      session.pauseSeconds,
+    );
+    expect(pieces.map((p) => p.completed), [false, true]);
+  });
+
+  test('FocusSession.fromMap normalizes UTC timestamps to local time', () {
+    final utcStart = DateTime.utc(2026, 8, 12, 10, 0);
+    final utcEnd = DateTime.utc(2026, 8, 12, 10, 30);
+    final restored = FocusSession.fromMap({
+      'id': 'utc-session',
+      'habitId': 'a',
+      'targetMinutes': 30,
+      'pauseSeconds': 0,
+      'completed': true,
+      'startedAt': utcStart.toIso8601String(),
+      'endedAt': utcEnd.toIso8601String(),
+      'schema': 3,
+    });
+
+    expect(restored.startedAt.isUtc, isFalse);
+    expect(restored.endedAt.isUtc, isFalse);
+    expect(restored.startedAt, utcStart.toLocal());
+    expect(restored.endedAt, utcEnd.toLocal());
+  });
 }

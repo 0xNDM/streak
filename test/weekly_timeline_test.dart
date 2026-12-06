@@ -36,6 +36,8 @@ void main() {
       final now = DateTime(2026, 11, 1, 12, 0);
       final session = FocusSession(
         id: 'test',
+        habitId: '',
+        completed: true,
         startedAt: now.subtract(const Duration(minutes: 60)),
         endedAt: now,
         pauseSeconds: 600, // 10 min
@@ -89,6 +91,42 @@ void main() {
 
       expect(pastWeek.canGoNext, isTrue);
       expect(pastWeek.canGoPrevious(now: now), isTrue);
+    });
+  });
+
+  group('Logical-day weekly timeline helpers', () {
+    test('logicalTimelineLabels rotates 4-hour markers for cutoffHour = 4 and 0', () {
+      expect(
+        logicalTimelineLabels(4),
+        ['04:00', '08:00', '12:00', '16:00', '20:00', '00:00', '04:00'],
+      );
+      expect(
+        logicalTimelineLabels(0),
+        ['00:00', '04:00', '08:00', '12:00', '16:00', '20:00', '24:00'],
+      );
+    });
+
+    test('logicalMinutesFromCutoff maps post-midnight times to the right end when cutoffHour = 4', () {
+      expect(
+        logicalMinutesFromCutoff(DateTime(2026, 11, 1, 4, 0), 4),
+        0,
+      );
+      expect(
+        logicalMinutesFromCutoff(DateTime(2026, 11, 1, 1, 0), 4),
+        21 * 60,
+      );
+      expect(
+        logicalMinutesFromCutoff(DateTime(2026, 11, 1, 3, 59), 4),
+        23 * 60 + 59,
+      );
+      expect(
+        logicalMinutesFromCutoff(DateTime(2026, 11, 1, 20, 0), 4),
+        16 * 60,
+      );
+      expect(
+        logicalMinutesFromCutoff(DateTime(2026, 11, 1, 1, 0), 0),
+        60,
+      );
     });
   });
 }

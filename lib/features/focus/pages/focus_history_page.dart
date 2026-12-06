@@ -179,12 +179,19 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
         .toList()
       ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
 
-    final days = <String, List<FocusSession>>{};
+    final days = <String, List<({FocusSession slice, FocusSession parent})>>{};
     for (final session in sessions) {
-      days.putIfAbsent(session.countedOn.dayKey, () => []).add(session);
+      for (final slice in session.slices()) {
+        days
+            .putIfAbsent(slice.countedOn.dayKey, () => [])
+            .add((slice: slice, parent: session));
+      }
+    }
+    for (final list in days.values) {
+      list.sort((a, b) => b.slice.startedAt.compareTo(a.slice.startedAt));
     }
     final dayEntries = days.entries.toList()
-      ..sort((a, b) => b.key.compareTo(a.key));
+      ..sort((a, b) => parseDayKey(b.key).compareTo(parseDayKey(a.key)));
 
     return PopScope(
       canPop: !_selecting,
@@ -221,16 +228,16 @@ class _FocusHistoryPageState extends State<FocusHistoryPage> {
                           _DayHeader(
                             day: parseDayKey(day.key),
                             sessions: day.value.length,
-                            seconds:
-                                day.value.fold(0, (sum, s) => sum + s.seconds),
+                            seconds: day.value
+                                .fold(0, (sum, e) => sum + e.slice.seconds),
                           ),
-                          for (final session in day.value)
+                          for (final entry in day.value)
                             _SessionTile(
-                              session: session,
-                              selected: _selected.contains(session.id),
+                              session: entry.slice,
+                              selected: _selected.contains(entry.parent.id),
                               selecting: _selecting,
-                              onToggle: () => _toggle(session.id),
-                              onEdit: () => _edit(session),
+                              onToggle: () => _toggle(entry.parent.id),
+                              onEdit: () => _edit(entry.parent),
                             ),
                           const SizedBox(height: 14),
                         ],
@@ -255,7 +262,7 @@ class _DayHeader extends StatelessWidget {
   final int seconds;
 
   String _label(BuildContext context) {
-    final today = DateTime.now();
+    final today = AppClock.now();
     if (day.isSameDay(today)) return context.l10n.today;
     if (day.isSameDay(today.addDays(-1))) {
       return context.l10n.yesterday;

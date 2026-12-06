@@ -56,28 +56,47 @@ class FocusSession {
   List<FocusSession> slices() {
     if (seconds <= 0 || !endedAt.isAfter(startedAt)) return [this];
 
+    final segments = <({DateTime start, DateTime end, int span})>[];
+    var cursor = startedAt;
+    while (cursor.isBefore(endedAt)) {
+      final border = dayBorderAfter(cursor);
+      final segEnd = border.isBefore(endedAt) ? border : endedAt;
+      final segSpan = segEnd.difference(cursor).inSeconds;
+      if (segSpan > 0) {
+        segments.add((start: cursor, end: segEnd, span: segSpan));
+      }
+      cursor = segEnd;
+    }
+    if (segments.length <= 1) return [this];
+
+    final totalSpan = segments.fold<int>(0, (sum, seg) => sum + seg.span);
+    if (totalSpan <= 0) return [this];
+
+    final totalFocus = seconds.clamp(0, totalSpan);
     final pieces = <FocusSession>[];
-    var start = startedAt;
-    var left = seconds;
-    while (left > 0) {
-      final border = dayBorderAfter(start);
-      final span = border.difference(start).inSeconds;
-      if (span <= 0) break;
-      final take = left < span ? left : span;
-      final end = start.add(Duration(seconds: take));
-      left -= take;
+    var cumSpan = 0;
+    var assignedFocus = 0;
+
+    for (var i = 0; i < segments.length; i++) {
+      final seg = segments[i];
+      cumSpan += seg.span;
+      final isLast = i == segments.length - 1;
+      final targetCumFocus =
+          isLast ? totalFocus : (totalFocus * cumSpan / totalSpan).round();
+      final pieceFocus = (targetCumFocus - assignedFocus).clamp(0, seg.span);
+      assignedFocus += pieceFocus;
+      final piecePause = (seg.span - pieceFocus).clamp(0, seg.span);
+
       pieces.add(
         _pieceOf(
-          pieces.length + 1,
-          start,
-          end,
-          last: left <= 0,
+          i + 1,
+          seg.start,
+          seg.end,
+          pauseSeconds: piecePause,
+          last: isLast,
         ),
       );
-      start = end;
     }
-    if (pieces.isEmpty) return [this];
-    if (pieces.length == 1 && left <= 0) return [this];
     return pieces;
   }
 
@@ -87,13 +106,14 @@ class FocusSession {
     int index,
     DateTime start,
     DateTime end, {
+    required int pauseSeconds,
     required bool last,
   }) =>
       FocusSession(
         id: index == 1 ? id : '$id-$index',
         habitId: habitId,
         targetMinutes: targetMinutes,
-        pauseSeconds: 0,
+        pauseSeconds: pauseSeconds,
         completed: completed && last,
         startedAt: start,
         endedAt: end,
@@ -154,14 +174,16 @@ class FocusSession {
       };
 
   factory FocusSession.fromMap(Map<String, dynamic> map) {
-    final startedAt = DateTime.tryParse((map['startedAt'] ?? '') as String) ??
-        DateTime.now();
+    final startedAt =
+        DateTime.tryParse((map['startedAt'] ?? '') as String)?.toLocal() ??
+            DateTime.now();
     final rawPause = map['pauseSeconds'];
     final legacySeconds = ((map['seconds'] ?? 0) as num).toInt();
-    final endedAt = DateTime.tryParse((map['endedAt'] ?? '') as String) ??
-        (rawPause != null
-            ? startedAt
-            : startedAt.add(Duration(seconds: legacySeconds)));
+    final endedAt =
+        DateTime.tryParse((map['endedAt'] ?? '') as String)?.toLocal() ??
+            (rawPause != null
+                ? startedAt
+                : startedAt.add(Duration(seconds: legacySeconds)));
     final span = endedAt.difference(startedAt).inSeconds;
     final pauseSeconds = rawPause != null
         ? (rawPause as num).toInt()

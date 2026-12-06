@@ -443,10 +443,12 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
     final dailyPercent = (dailyRatio * 100).round();
     final dailyHit = dailyGoalSec > 0 && todaySeconds >= dailyGoalSec;
 
-    final todaySessions = focus.sessions
-        .where((s) => s.countedOn.dayKey == today.dayKey)
-        .toList()
-      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    final todayKey = today.dayKey;
+    final todaySessions = <({FocusSession slice, FocusSession parent})>[
+      for (final s in focus.sessions)
+        for (final slice in s.slices())
+          if (slice.countedOn.dayKey == todayKey) (slice: slice, parent: s),
+    ]..sort((a, b) => b.slice.startedAt.compareTo(a.slice.startedAt));
 
     final heroCard = _buildHeroCard(
       focus: focus,
@@ -696,7 +698,7 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
     required FocusController focus,
     required HabitsController habits,
     required DateTime today,
-    required List<FocusSession> todaySessions,
+    required List<({FocusSession slice, FocusSession parent})> todaySessions,
   }) {
     final scheme = context.colors;
     final visible = todaySessions.take(3).toList();
@@ -774,14 +776,14 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
             ),
           )
         else ...[
-          for (final session in visible)
+          for (final entry in visible)
             FocusSessionCard(
-              session: session,
-              habit: session.habitId.isEmpty
+              session: entry.slice,
+              habit: entry.slice.habitId.isEmpty
                   ? null
-                  : habits.byId(session.habitId),
-              onEdit: () => editFocusSession(context, session),
-              onDelete: () => _deleteSession(context, focus, session),
+                  : habits.byId(entry.slice.habitId),
+              onEdit: () => editFocusSession(context, entry.parent),
+              onDelete: () => _deleteSession(context, focus, entry.parent),
             ),
           if (todaySessions.length > visible.length)
             Padding(
@@ -813,7 +815,7 @@ class _FocusDashboardPageState extends State<FocusDashboardPage> {
       ).format(today),
       start: today,
       end: today.add(const Duration(days: 1)),
-      filter: (session) => session.countedOn.dayKey == today.dayKey,
+      filter: (slice) => slice.countedOn.dayKey == today.dayKey,
       onDelete: (session) => _deleteSession(context, focus, session),
     );
   }

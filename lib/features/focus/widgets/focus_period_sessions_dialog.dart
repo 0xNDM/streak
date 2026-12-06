@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 import 'package:streak/app/theme/app_tokens.dart';
+import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/core/widgets/app_empty_state.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
@@ -53,16 +54,20 @@ class _PeriodSessionsDialog extends StatelessWidget {
     final focus = context.read<FocusController>();
     final habits = context.watch<HabitsController>();
 
-    final periodSessions = focus.sessions.where((s) {
-      final predicate = filter;
-      if (predicate != null) return predicate(s);
-      final date = s.countedOn;
-      return !date.isBefore(start!) && !date.isAfter(end!);
-    }).toList()
-      ..sort((a, b) => b.startedAt.compareTo(a.startedAt));
+    final startDay = start?.atMidnight;
+    final endDay = end?.atMidnight;
+    final periodSessions = <({FocusSession slice, FocusSession parent})>[
+      for (final s in focus.sessions)
+        for (final slice in s.slices())
+          if (filter != null
+              ? filter!(slice)
+              : (!slice.countedOn.isBefore(startDay!) &&
+                  !slice.countedOn.isAfter(endDay!)))
+            (slice: slice, parent: s),
+    ]..sort((a, b) => b.slice.startedAt.compareTo(a.slice.startedAt));
 
     final totalSeconds =
-        periodSessions.fold<int>(0, (sum, s) => sum + s.seconds);
+        periodSessions.fold<int>(0, (sum, e) => sum + e.slice.seconds);
 
     return Dialog(
       backgroundColor: scheme.surface,
@@ -136,16 +141,16 @@ class _PeriodSessionsDialog extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
                   itemCount: periodSessions.length,
                   itemBuilder: (context, index) {
-                    final session = periodSessions[index];
+                    final entry = periodSessions[index];
                     return FocusSessionCard(
-                      session: session,
-                      habit: session.habitId.isEmpty
+                      session: entry.slice,
+                      habit: entry.slice.habitId.isEmpty
                           ? null
-                          : habits.byId(session.habitId),
-                      onEdit: () => editFocusSession(context, session),
+                          : habits.byId(entry.slice.habitId),
+                      onEdit: () => editFocusSession(context, entry.parent),
                       onDelete: onDelete == null
                           ? null
-                          : () => onDelete!(session),
+                          : () => onDelete!(entry.parent),
                     );
                   },
                 ),

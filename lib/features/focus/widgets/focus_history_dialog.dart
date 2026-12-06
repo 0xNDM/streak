@@ -89,17 +89,22 @@ class _FocusHistoryViewState extends State<FocusHistoryView> {
     final today = AppClock.now().atMidnight;
     final yesterday = today.subtract(const Duration(days: 1)).atMidnight;
 
-    // Group sessions by date
-    final grouped = <String, List<FocusSession>>{};
+    // Group sessions by date using logical-day slices
+    final grouped = <String, List<({FocusSession slice, FocusSession parent})>>{};
     final groupDate = <String, DateTime>{};
     for (final s in sessions) {
-      final key = s.countedOn.dayKey;
-      grouped.putIfAbsent(key, () => []).add(s);
-      groupDate.putIfAbsent(key, () => s.countedOn);
+      for (final slice in s.slices()) {
+        final key = slice.countedOn.dayKey;
+        grouped.putIfAbsent(key, () => []).add((slice: slice, parent: s));
+        groupDate.putIfAbsent(key, () => slice.countedOn);
+      }
+    }
+    for (final list in grouped.values) {
+      list.sort((a, b) => b.slice.startedAt.compareTo(a.slice.startedAt));
     }
 
     final sortedKeys = grouped.keys.toList()
-      ..sort((a, b) => b.compareTo(a));
+      ..sort((a, b) => groupDate[b]!.compareTo(groupDate[a]!));
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -157,7 +162,8 @@ class _FocusHistoryViewState extends State<FocusHistoryView> {
                 final key = sortedKeys[index];
                 final date = groupDate[key]!;
                 final groupSessions = grouped[key]!;
-                final totalDaySeconds = groupSessions.fold(0, (sum, s) => sum + s.seconds);
+                final totalDaySeconds =
+                    groupSessions.fold(0, (sum, e) => sum + e.slice.seconds);
                 final headerText =
                     _dateHeader(context, date, today, yesterday);
 
@@ -202,16 +208,18 @@ class _FocusHistoryViewState extends State<FocusHistoryView> {
                           ],
                         ),
                       ),
-                      for (final session in groupSessions)
+                      for (final entry in groupSessions)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 8),
                           child: FocusSessionCard(
-                            session: session,
-                            habit: session.habitId.isEmpty
+                            session: entry.slice,
+                            habit: entry.slice.habitId.isEmpty
                                 ? null
-                                : habits.byId(session.habitId),
-                            onEdit: () => editFocusSession(context, session),
-                            onDelete: () => _deleteSession(context, session),
+                                : habits.byId(entry.slice.habitId),
+                            onEdit: () =>
+                                editFocusSession(context, entry.parent),
+                            onDelete: () =>
+                                _deleteSession(context, entry.parent),
                           ),
                         ),
                     ],
