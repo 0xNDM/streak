@@ -346,4 +346,56 @@ void main() {
       expect(orphans.map((o) => o.name).toList(), ['Alpha Orphan', 'Beta Orphan']);
     });
   });
+
+  group('FocusController.createLabel sub-label color inheritance', () {
+    test('inherits parent color when color is omitted and keeps explicit color when provided', () async {
+      final focus = _controller();
+      const parentColor = Color(0xFFEC4899);
+      const explicitColor = Color(0xFF10B981);
+
+      final parent = await focus.createLabel(
+        name: 'Study',
+        color: parentColor,
+      );
+      expect(parent, isNotNull);
+
+      final inheritedChild = await focus.createLabel(
+        name: 'Algebra',
+        parentId: parent!.id,
+      );
+      expect(inheritedChild, isNotNull);
+      expect(inheritedChild!.parentId, parent.id);
+      expect(inheritedChild.colorValue, parentColor.toARGB32());
+
+      final customChild = await focus.createLabel(
+        name: 'Geometry',
+        color: explicitColor,
+        parentId: parent.id,
+      );
+      expect(customChild, isNotNull);
+      expect(customChild!.parentId, parent.id);
+      expect(customChild.colorValue, explicitColor.toARGB32());
+    });
+
+    test('falls back to defaultTagColors when parentId is invalid or archived', () async {
+      final focus = _controller();
+      final archivedParent = await focus.createLabel(
+        name: 'OldParent',
+        color: const Color(0xFFEC4899),
+      );
+      expect(archivedParent, isNotNull);
+      await focus.archiveLabel(archivedParent!.id);
+
+      final fallback = await focus.createLabel(
+        name: 'OrphanCandidate',
+        parentId: archivedParent.id,
+      );
+      expect(fallback, isNotNull);
+      expect(fallback!.parentId, isNull);
+      expect(
+        FocusController.defaultTagColors.map((c) => c.toARGB32()),
+        contains(fallback.colorValue),
+      );
+    });
+  });
 }

@@ -25,14 +25,35 @@ class FocusLabelPicker extends StatefulWidget {
 }
 
 class _FocusLabelPickerState extends State<FocusLabelPicker> {
-  final Set<String> _expanded = {};
+  String? _activeParentId;
+
+  @override
+  void initState() {
+    super.initState();
+    final focus = context.read<FocusController>();
+    for (final id in widget.selected) {
+      final label = focus.labelById(id);
+      if (label != null && !label.archived && label.parentId != null) {
+        final parent = focus.labelById(label.parentId!);
+        if (parent != null &&
+            !parent.archived &&
+            !parent.isChild &&
+            focus.childrenOf(parent.id).isNotEmpty) {
+          _activeParentId = parent.id;
+          break;
+        }
+      }
+    }
+  }
 
   Future<void> _add(BuildContext context) async {
     final label = await showCreateOrEditLabelDialog(context);
     if (label == null || !context.mounted) return;
     final updated = Set<String>.from(widget.selected)..add(label.id);
-    if (label.parentId != null) updated.remove(label.parentId);
-    if (label.parentId != null) _expanded.add(label.parentId!);
+    if (label.parentId != null) {
+      updated.remove(label.parentId);
+      setState(() => _activeParentId = label.parentId);
+    }
     widget.onChanged(updated);
   }
 
@@ -102,6 +123,11 @@ class _FocusLabelPickerState extends State<FocusLabelPicker> {
     } else if (action == 'archive') {
       await focus.archiveLabel(label.id);
       final ids = {label.id, ...childIds};
+      if (_activeParentId == label.id ||
+          (_activeParentId != null &&
+              focus.childrenOf(_activeParentId!).isEmpty)) {
+        setState(() => _activeParentId = null);
+      }
       widget.onChanged(
         Set<String>.from(widget.selected)..removeWhere(ids.contains),
       );
@@ -117,6 +143,11 @@ class _FocusLabelPickerState extends State<FocusLabelPicker> {
       if (confirmed != true || !context.mounted) return;
       final ids = {label.id, ...childIds};
       await focus.deleteLabelPermanently(label.id);
+      if (_activeParentId == label.id ||
+          (_activeParentId != null &&
+              focus.childrenOf(_activeParentId!).isEmpty)) {
+        setState(() => _activeParentId = null);
+      }
       widget.onChanged(
         Set<String>.from(widget.selected)..removeWhere(ids.contains),
       );
@@ -127,20 +158,202 @@ class _FocusLabelPickerState extends State<FocusLabelPicker> {
     final updated = Set<String>.from(widget.selected);
     if (updated.contains(label.id)) {
       updated.remove(label.id);
-      if (!label.isChild) _expanded.remove(label.id);
     } else {
       if (label.parentId != null) {
         updated.remove(label.parentId);
-        _expanded.add(label.parentId!);
+        setState(() => _activeParentId = label.parentId);
       } else {
         for (final child in focus.childrenOf(label.id)) {
           updated.remove(child.id);
         }
-        _expanded.add(label.id);
       }
       updated.add(label.id);
     }
     widget.onChanged(updated);
+  }
+
+  Widget _buildParentChip(
+    BuildContext context,
+    FocusController focus,
+    FocusLabel parent,
+  ) {
+    final children = focus.childrenOf(parent.id);
+    final hasChildren = children.isNotEmpty;
+    final selectedChildCount = children
+        .where((child) => widget.selected.contains(child.id))
+        .length;
+    final isSelected =
+        widget.selected.contains(parent.id) || selectedChildCount > 0;
+    final chip = FocusChip(
+      label: parent.name,
+      selected: isSelected,
+      color: parent.color,
+      icon: hasChildren
+          ? (_activeParentId == parent.id
+              ? LucideIcons.chevronDown
+              : LucideIcons.chevronRight)
+          : null,
+      onTap: () {
+        if (!hasChildren) {
+          _toggle(focus, parent);
+        } else {
+          setState(() {
+            _activeParentId = _activeParentId == parent.id ? null : parent.id;
+          });
+        }
+      },
+      onLongPress: () => _manageLabel(context, parent),
+    );
+    if (selectedChildCount == 0) return chip;
+    final badgeTextColor =
+        ThemeData.estimateBrightnessForColor(parent.color) == Brightness.dark
+            ? Colors.white
+            : Colors.black;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        chip,
+        Positioned(
+          top: -5,
+          right: -5,
+          child: IgnorePointer(
+            child: Container(
+              key: ValueKey('focus-label-badge-${parent.id}'),
+              constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: parent.color,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: context.colors.surface,
+                  width: 1.5,
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                '$selectedChildCount',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: badgeTextColor,
+                  height: 1.1,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSubPanel(
+    BuildContext context,
+    FocusController focus,
+    FocusLabel activeParent,
+    List<FocusLabel> children,
+  ) {
+    final accent = activeParent.color;
+    return Padding(
+      padding: const EdgeInsets.only(left: 12),
+      child: Container(
+        key: ValueKey('focus-sublabel-panel-${activeParent.id}'),
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withValues(alpha: 0.24)),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              top: 10,
+              bottom: 10,
+              width: 3,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          activeParent.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: context.colors.onSurface,
+                          ),
+                        ),
+                      ),
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _activeParentId = null),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(
+                              LucideIcons.chevronUp,
+                              size: 16,
+                              color: context.tokens.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FocusChip(
+                        key: ValueKey('focus-sublabel-parent-${activeParent.id}'),
+                        label: activeParent.name,
+                        icon: LucideIcons.tag,
+                        selected: widget.selected.contains(activeParent.id),
+                        color: activeParent.color,
+                        onTap: () => _toggle(focus, activeParent),
+                        onLongPress: () => _manageLabel(context, activeParent),
+                      ),
+                      for (final child in children)
+                        FocusChip(
+                          label: child.name,
+                          selected: widget.selected.contains(child.id),
+                          color: child.color,
+                          onTap: () => _toggle(focus, child),
+                          onLongPress: () => _manageLabel(context, child),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -152,59 +365,51 @@ class _FocusLabelPickerState extends State<FocusLabelPicker> {
     final orphans = labels
         .where((label) => label.isChild && !parentIds.contains(label.parentId))
         .toList();
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+    final activeParent = _activeParentId == null
+        ? null
+        : parents.where((parent) => parent.id == _activeParentId).firstOrNull;
+    final activeChildren = activeParent == null
+        ? const <FocusLabel>[]
+        : focus.childrenOf(activeParent.id);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        FocusChip(
-          label: context.l10n.focus_label_none,
-          selected: widget.selected.isEmpty,
-          onTap: () {
-            _expanded.clear();
-            widget.onChanged(const {});
-          },
-        ),
-        for (final parent in parents) ...[
-          FocusChip(
-            label: parent.name,
-            selected: widget.selected.contains(parent.id),
-            color: parent.color,
-            icon: focus.childrenOf(parent.id).isEmpty
-                ? null
-                : _expanded.contains(parent.id)
-                    ? LucideIcons.chevronDown
-                    : LucideIcons.chevronRight,
-            onTap: () => _toggle(focus, parent),
-            onLongPress: () => _manageLabel(context, parent),
-          ),
-          if (_expanded.contains(parent.id) ||
-              widget.selected.contains(parent.id) ||
-              focus.childrenOf(parent.id).any(
-                    (child) => widget.selected.contains(child.id),
-                  ))
-            for (final child in focus.childrenOf(parent.id))
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FocusChip(
+              label: context.l10n.focus_label_none,
+              selected: widget.selected.isEmpty,
+              onTap: () {
+                setState(() => _activeParentId = null);
+                widget.onChanged(const {});
+              },
+            ),
+            for (final parent in parents)
+              _buildParentChip(context, focus, parent),
+            for (final orphan in orphans)
               FocusChip(
-                label: focus.labelDisplayName(child.id),
-                selected: widget.selected.contains(child.id),
-                color: child.color,
-                onTap: () => _toggle(focus, child),
-                onLongPress: () => _manageLabel(context, child),
+                label: orphan.name,
+                selected: widget.selected.contains(orphan.id),
+                color: orphan.color,
+                onTap: () => _toggle(focus, orphan),
+                onLongPress: () => _manageLabel(context, orphan),
               ),
-        ],
-        for (final orphan in orphans)
-          FocusChip(
-            label: orphan.name,
-            selected: widget.selected.contains(orphan.id),
-            color: orphan.color,
-            onTap: () => _toggle(focus, orphan),
-            onLongPress: () => _manageLabel(context, orphan),
-          ),
-        FocusChip(
-          label: context.l10n.focus_label_new,
-          icon: LucideIcons.plus,
-          selected: false,
-          onTap: () => _add(context),
+            FocusChip(
+              label: context.l10n.focus_label_new,
+              icon: LucideIcons.plus,
+              selected: false,
+              onTap: () => _add(context),
+            ),
+          ],
         ),
+        if (activeParent != null && activeChildren.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _buildSubPanel(context, focus, activeParent, activeChildren),
+        ],
       ],
     );
   }
@@ -292,17 +497,33 @@ class _NewLabelDialogState extends State<_NewLabelDialog> {
   late final TextEditingController _hexField;
   late Color _color;
   String? _parentId;
+  bool _colorCustomized = false;
+
+  String _hexFor(Color c) =>
+      '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+
+  Color _defaultColorForParent(String? parentId) {
+    if (parentId != null) {
+      for (final parent in widget.parents) {
+        if (parent.id == parentId) return parent.color;
+      }
+    }
+    return FocusController.defaultTagColors[0];
+  }
+
+  void _applyAutoColor(Color c) {
+    _color = c;
+    _hexField.text = _hexFor(c);
+  }
 
   @override
   void initState() {
     super.initState();
     _field = TextEditingController(text: widget.initialName ?? '');
-    _color = widget.initialColor ?? FocusController.defaultTagColors[0];
+    _colorCustomized = widget.initialColor != null;
     _parentId = widget.initialParentId;
-    _hexField = TextEditingController(
-      text:
-          '#${_color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
-    );
+    _color = widget.initialColor ?? _defaultColorForParent(_parentId);
+    _hexField = TextEditingController(text: _hexFor(_color));
   }
 
   @override
@@ -317,16 +538,18 @@ class _NewLabelDialogState extends State<_NewLabelDialog> {
     if (clean.length == 6) {
       final parsed = int.tryParse('FF$clean', radix: 16);
       if (parsed != null) {
-        setState(() => _color = Color(parsed));
+        setState(() {
+          _color = Color(parsed);
+          _colorCustomized = true;
+        });
       }
     }
   }
 
   void _selectColor(Color c) {
     setState(() {
-      _color = c;
-      _hexField.text =
-          '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+      _colorCustomized = true;
+      _applyAutoColor(c);
     });
   }
 
@@ -361,6 +584,7 @@ class _NewLabelDialogState extends State<_NewLabelDialog> {
               const SizedBox(height: 6),
               DropdownButtonFormField<String?>(
                 value: _parentId,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: context.l10n.focus_label_parent,
                 ),
@@ -372,10 +596,36 @@ class _NewLabelDialogState extends State<_NewLabelDialog> {
                   for (final parent in widget.parents)
                     DropdownMenuItem<String?>(
                       value: parent.id,
-                      child: Text(parent.name),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 10,
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: parent.color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              parent.name,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                 ],
-                onChanged: (value) => setState(() => _parentId = value),
+                onChanged: (value) {
+                  setState(() {
+                    _parentId = value;
+                    if (widget.initialColor == null && !_colorCustomized) {
+                      _applyAutoColor(_defaultColorForParent(value));
+                    }
+                  });
+                },
               ),
             ],
             const SizedBox(height: 14),

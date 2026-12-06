@@ -52,7 +52,6 @@ class _FocusSetupDialogState extends State<FocusSetupDialog> {
 
   void _pick(Habit habit) {
     _habitId = habit.id;
-    _labelIds = {};
     _minutes = habit.focusMinutes;
     _pomodoro = habit.focusBreakMinutes > 0;
     if (_pomodoro) _breakMinutes = habit.focusBreakMinutes;

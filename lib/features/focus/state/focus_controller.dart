@@ -1445,9 +1445,13 @@ class FocusController extends ChangeNotifier {
   }) async {
     final clean = name.trim();
     if (clean.isEmpty) return null;
+    FocusLabel? parent;
     if (parentId != null) {
-      final parent = labelById(parentId);
-      if (parent == null || parent.archived || parent.isChild) parentId = null;
+      parent = labelById(parentId);
+      if (parent == null || parent.archived || parent.isChild) {
+        parentId = null;
+        parent = null;
+      }
     }
     final existing = _labels.where(
       (label) =>
@@ -1460,10 +1464,10 @@ class FocusController extends ChangeNotifier {
       return null;
     }
     final id = const Uuid().v4();
-    final value = (color ??
-            defaultTagColors[clean.toLowerCase().hashCode.abs() %
-                defaultTagColors.length])
-        .toARGB32();
+    final defaultColor = parent?.color ??
+        defaultTagColors[
+            clean.toLowerCase().hashCode.abs() % defaultTagColors.length];
+    final value = (color ?? defaultColor).toARGB32();
     final label = FocusLabel(
       id: id,
       name: clean,

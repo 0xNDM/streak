@@ -15,6 +15,8 @@ import 'package:streak/features/focus/pages/focus_dashboard_page.dart';
 import 'package:streak/features/focus/pages/focus_setup_page.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_dashboard_header.dart';
+import 'package:streak/features/focus/widgets/focus_duration_fields.dart';
+import 'package:streak/features/focus/widgets/focus_label_picker.dart';
 import 'package:streak/features/focus/widgets/focus_labels_view.dart';
 import 'package:streak/features/focus/widgets/focus_dashboard_widgets.dart';
 import 'package:streak/features/focus/widgets/focus_setup_dialog.dart';
@@ -416,6 +418,282 @@ void main() {
 
     expect(find.byTooltip(yesterdayTooltip), findsOneWidget);
     expect(find.byTooltip(todayTooltip), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'New label dialog shows parent color dots, inherits parent color, and preserves customized color',
+      (tester) async {
+    const studyColor = Color(0xFFEC4899);
+    const workColor = Color(0xFF10B981);
+
+    await tester.runAsync(() async {
+      await LocalStore.writeFocusLabels([
+        FocusLabel(
+          id: 'p-study',
+          name: 'Study',
+          colorValue: studyColor.toARGB32(),
+        ),
+        FocusLabel(
+          id: 'p-work',
+          name: 'Work',
+          colorValue: workColor.toARGB32(),
+        ),
+      ]);
+    });
+
+    await pumpScreen(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => Column(
+            children: [
+              ElevatedButton(
+                onPressed: () => showCreateOrEditLabelDialog(context),
+                child: const Text('Open New'),
+              ),
+              ElevatedButton(
+                onPressed: () => showCreateOrEditLabelDialog(
+                  context,
+                  preselectedParentId: 'p-study',
+                ),
+                child: const Text('Open Preselected'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    // Preselected parent initializes hex field to parent's color.
+    await tester.tap(find.text('Open Preselected'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller?.text,
+      '#EC4899',
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    // Open blank dialog: starts with defaultTagColors[0].
+    await tester.tap(find.text('Open New'));
+    await tester.pumpAndSettle();
+    final defaultHex =
+        '#${FocusController.defaultTagColors[0].toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller?.text,
+      defaultHex,
+    );
+
+    // Open parent dropdown and verify parent color dot renders next to Study.
+    await tester.tap(find.byType(DropdownButtonFormField<String?>));
+    await tester.pumpAndSettle();
+
+    final studyRow = find
+        .ancestor(of: find.text('Study').last, matching: find.byType(Row))
+        .first;
+    final studyDot = find.descendant(
+      of: studyRow,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is Container &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).shape == BoxShape.circle &&
+            (w.decoration as BoxDecoration).color == studyColor,
+      ),
+    );
+    expect(studyDot, findsOneWidget);
+    expect(tester.getSize(studyDot), const Size(10, 10));
+
+    // Selecting Study auto-updates color to Study's color.
+    await tester.tap(find.text('Study').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller?.text,
+      '#EC4899',
+    );
+
+    // Selecting No parent reverts color to defaultTagColors[0].
+    await tester.tap(find.byType(DropdownButtonFormField<String?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No parent').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller?.text,
+      defaultHex,
+    );
+
+    // Customize hex color manually, then change parent: custom color is preserved.
+    await tester.enterText(find.byType(TextField).last, '#FF00AA');
+    await tester.pump();
+    await tester.tap(find.byType(DropdownButtonFormField<String?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Work').last);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField).last).controller?.text,
+      '#FF00AA',
+    );
+
+    // Save label and verify stored parent and custom color.
+    await tester.enterText(find.byType(TextField).first, 'Backend');
+    await tester.tap(find.text('Save'));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    final focus =
+        tester.element(find.byType(Scaffold)).read<FocusController>();
+    final created = focus.labels.where((l) => l.name == 'Backend').single;
+    expect(created.parentId, 'p-work');
+    expect(created.colorValue, 0xFFFF00AA);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'FocusLabelPicker keeps parent row stationary and shows indented sub-panel with multi-select and badge',
+      (tester) async {
+    await tester.runAsync(() async {
+      await LocalStore.writeFocusLabels(const [
+        FocusLabel(id: 'p-study', name: 'Study', colorValue: 0xFF3B82F6),
+        FocusLabel(
+          id: 'c-math',
+          name: 'Maths',
+          colorValue: 0xFF3B82F6,
+          parentId: 'p-study',
+        ),
+        FocusLabel(
+          id: 'c-code',
+          name: 'Coding',
+          colorValue: 0xFF10B981,
+          parentId: 'p-study',
+        ),
+        FocusLabel(id: 'p-read', name: 'Reading', colorValue: 0xFF8B5CF6),
+      ]);
+    });
+
+    var selected = <String>{};
+    await pumpScreen(
+      tester,
+      Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) => FocusLabelPicker(
+            selected: selected,
+            onChanged: (next) => setState(() => selected = next),
+          ),
+        ),
+      ),
+    );
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    final studyYBefore = tester.getTopLeft(find.text('Study')).dy;
+    final readingYBefore = tester.getTopLeft(find.text('Reading')).dy;
+    expect(find.byKey(const ValueKey('focus-sublabel-panel-p-study')), findsNothing);
+    expect(find.text('Maths'), findsNothing);
+    expect(find.text('Study > Maths'), findsNothing);
+
+    // Tapping Study opens the indented sub-panel without moving parent chips.
+    await tester.tap(find.text('Study'));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(find.text('Study').first).dy, studyYBefore);
+    expect(tester.getTopLeft(find.text('Reading')).dy, readingYBefore);
+    expect(
+      find.byKey(const ValueKey('focus-sublabel-panel-p-study')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('focus-sublabel-parent-p-study')),
+      findsOneWidget,
+    );
+    expect(find.text('Maths'), findsOneWidget);
+    expect(find.text('Coding'), findsOneWidget);
+    expect(find.text('Study > Maths'), findsNothing);
+
+    // Multi-select sub-labels updates selection and displays badge count.
+    await tester.tap(find.text('Maths'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Coding'));
+    await tester.pumpAndSettle();
+
+    expect(selected, {'c-math', 'c-code'});
+    final badge = find.byKey(const ValueKey('focus-label-badge-p-study'));
+    expect(badge, findsOneWidget);
+    expect(
+      find.descendant(of: badge, matching: find.text('2')),
+      findsOneWidget,
+    );
+
+    // Also select unrelated childless parent Reading.
+    await tester.tap(find.text('Reading'));
+    await tester.pumpAndSettle();
+    expect(selected, {'c-math', 'c-code', 'p-read'});
+
+    // Tapping top-row Study chip closes sub-panel without clearing child selections.
+    await tester.tap(find.text('Study').first);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('focus-sublabel-panel-p-study')), findsNothing);
+    expect(selected, {'c-math', 'c-code', 'p-read'});
+    expect(find.byKey(const ValueKey('focus-label-badge-p-study')), findsOneWidget);
+
+    // Re-open Study sub-panel and tap general parent option: clears Study children while preserving Reading.
+    await tester.tap(find.text('Study').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('focus-sublabel-parent-p-study')));
+    await tester.pumpAndSettle();
+    expect(selected, {'p-study', 'p-read'});
+    expect(find.byKey(const ValueKey('focus-label-badge-p-study')), findsNothing);
+
+    // Tapping No label clears all selections and closes sub-panel.
+    await tester.tap(find.text('No label'));
+    await tester.pumpAndSettle();
+    expect(selected, isEmpty);
+    expect(find.byKey(const ValueKey('focus-sublabel-panel-p-study')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('FocusSetupDialog preserves selected labels when switching habits',
+      (tester) async {
+    final habitA = testHabit(id: 'h-a', name: 'Read Book', order: 0);
+    final habitB = testHabit(id: 'h-b', name: 'Write Code', order: 1);
+
+    await seedHabits(tester, [habitA, habitB]);
+    await tester.runAsync(() async {
+      await _addLabel('deep-work', 'Deep Work');
+    });
+
+    await pumpScreen(tester, FocusSetupDialog(habitId: habitA.id));
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Deep Work'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FocusChip>(find.widgetWithText(FocusChip, 'Deep Work')).selected,
+      isTrue,
+    );
+
+    await tester.tap(find.text('Write Code'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FocusChip>(find.widgetWithText(FocusChip, 'Deep Work')).selected,
+      isTrue,
+    );
+
+    await tester.tap(find.text('Free session'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Read Book'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<FocusChip>(find.widgetWithText(FocusChip, 'Deep Work')).selected,
+      isTrue,
+    );
     expect(tester.takeException(), isNull);
   });
 }
