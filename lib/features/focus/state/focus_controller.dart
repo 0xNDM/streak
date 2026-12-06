@@ -8,6 +8,7 @@ import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/utils/app_dirs.dart';
 import 'package:streak/features/focus/data/focus_label.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_stats.dart';
 import 'package:streak/features/focus/state/focus_audio.dart';
 import 'package:streak/services/focus_service.dart';
 import 'package:streak/services/notification_service.dart';
@@ -1695,61 +1696,28 @@ class FocusController extends ChangeNotifier {
     }
     final today = AppClock.now().atMidnight;
     final start = first.atMidnight;
-
-    final weekdayOccurrences = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
-    var cursor = start;
-    while (!cursor.isAfter(today)) {
-      weekdayOccurrences[cursor.weekday] = (weekdayOccurrences[cursor.weekday] ?? 0) + 1;
-      cursor = cursor.addDays(1);
+    if (!start.isBefore(today)) {
+      return {for (var i = 1; i <= 7; i++) i: 0.0};
     }
-
-    final weekdayTotals = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
-    for (final session in _allSlices) {
-      final weekday = session.countedOn.weekday;
-      weekdayTotals[weekday] = (weekdayTotals[weekday] ?? 0) + session.seconds;
-    }
-
-    final averages = <int, double>{};
-    for (var i = 1; i <= 7; i++) {
-      final occurrences = weekdayOccurrences[i] ?? 0;
-      averages[i] = occurrences == 0 ? 0.0 : (weekdayTotals[i] ?? 0) / occurrences;
-    }
-    return averages;
+    return computeWeekdayAverages(
+      sessions: _allSlices,
+      range: DateTimeRange(start: start, end: today),
+      now: today,
+      oldestSession: first,
+    );
   }
 
   Map<int, double> monthWeekdayAverageSeconds({int offset = 0, DateTime? now}) {
     final base = now ?? AppClock.now();
     final anchor = DateTime(base.year, base.month + offset);
     final startOfMonth = DateTime(anchor.year, anchor.month, 1).atMidnight;
-    final endOfMonth = DateTime(anchor.year, anchor.month + 1, 0).atMidnight;
-    final today = base.atMidnight;
-    final isCurrent = anchor.year == base.year && anchor.month == base.month;
-    final limitDay = isCurrent ? today : endOfMonth;
-
-    final weekdayOccurrences = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
-    var cursor = startOfMonth;
-    while (!cursor.isAfter(limitDay)) {
-      weekdayOccurrences[cursor.weekday] =
-          (weekdayOccurrences[cursor.weekday] ?? 0) + 1;
-      cursor = cursor.addDays(1);
-    }
-
-    final weekdayTotals = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
-    for (final session in _allSlices) {
-      final d = session.countedOn;
-      if (d.year == anchor.year && d.month == anchor.month) {
-        weekdayTotals[d.weekday] =
-            (weekdayTotals[d.weekday] ?? 0) + session.seconds;
-      }
-    }
-
-    final averages = <int, double>{};
-    for (var i = 1; i <= 7; i++) {
-      final occurrences = weekdayOccurrences[i] ?? 0;
-      averages[i] =
-          occurrences == 0 ? 0.0 : (weekdayTotals[i] ?? 0) / occurrences;
-    }
-    return averages;
+    final endOfMonth = DateTime(anchor.year, anchor.month + 1, 1).atMidnight;
+    return computeWeekdayAverages(
+      sessions: _allSlices,
+      range: DateTimeRange(start: startOfMonth, end: endOfMonth),
+      now: base,
+      oldestSession: firstSessionDate,
+    );
   }
 
   Map<int, double> get currentMonthWeekdayAverageSeconds =>
@@ -1874,11 +1842,6 @@ class FocusController extends ChangeNotifier {
     required DateTime now,
     required int weekStart,
   }) {
-    var morning = 0;
-    var afternoon = 0;
-    var evening = 0;
-    var night = 0;
-
     final mode = period ?? (isWeekly == false ? 'month' : 'week');
     final DateTime? from;
     final DateTime? to;
@@ -1895,33 +1858,10 @@ class FocusController extends ChangeNotifier {
       to = null;
     }
 
-    for (final session in _allSlices) {
-      final dt = session.countedOn.atMidnight;
-      if (from != null && dt.isBefore(from)) continue;
-      if (to != null && !dt.isBefore(to)) continue;
-
-      final hour = session.startedAt.toLocal().hour;
-      final sec = session.seconds;
-
-      if (hour >= 4 && hour < 11) {
-        morning += sec;
-      } else if (hour >= 11 && hour < 17) {
-        afternoon += sec;
-      } else if (hour >= 17 && hour < 22) {
-        evening += sec;
-      } else {
-        night += sec;
-      }
-    }
-
-    final total = morning + afternoon + evening + night;
-
-    return (
-      morningSec: morning,
-      afternoonSec: afternoon,
-      eveningSec: evening,
-      nightSec: night,
-      totalSec: total,
+    return computeTimeOfDayBreakdown(
+      sessions: _allSlices,
+      start: from,
+      end: to,
     );
   }
 

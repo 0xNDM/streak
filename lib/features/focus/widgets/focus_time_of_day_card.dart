@@ -4,6 +4,7 @@ import 'package:streak/app/theme/app_tokens.dart';
 import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_stats.dart';
 import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_period_navigator.dart';
@@ -33,40 +34,12 @@ class FocusTimeOfDayCard extends StatefulWidget {
     required List<FocusSession> sessions,
     required DateTime start,
     required DateTime end,
-  }) {
-    var morning = 0;
-    var afternoon = 0;
-    var evening = 0;
-    var night = 0;
-
-    for (final session in sessions) {
-      for (final slice in session.slices()) {
-        final dt = slice.countedOn.atMidnight;
-        if (dt.isBefore(start) || !dt.isBefore(end)) continue;
-
-        final hour = slice.startedAt.toLocal().hour;
-        final sec = slice.seconds;
-
-        if (hour >= 4 && hour < 11) {
-          morning += sec;
-        } else if (hour >= 11 && hour < 17) {
-          afternoon += sec;
-        } else if (hour >= 17 && hour < 22) {
-          evening += sec;
-        } else {
-          night += sec;
-        }
-      }
-    }
-
-    return (
-      morningSec: morning,
-      afternoonSec: afternoon,
-      eveningSec: evening,
-      nightSec: night,
-      totalSec: morning + afternoon + evening + night,
-    );
-  }
+  }) =>
+      computeTimeOfDayBreakdown(
+        sessions: sessions,
+        start: start,
+        end: end,
+      );
 
   @override
   State<FocusTimeOfDayCard> createState() => _FocusTimeOfDayCardState();

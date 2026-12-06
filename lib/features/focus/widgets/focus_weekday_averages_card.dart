@@ -6,6 +6,7 @@ import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/core/i18n/date_labels.dart';
 import 'package:streak/core/i18n/l10n.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
+import 'package:streak/features/focus/data/focus_stats.dart';
 import 'package:streak/features/focus/data/focus_timeframe.dart';
 import 'package:streak/features/focus/state/focus_controller.dart';
 import 'package:streak/features/focus/widgets/focus_period_navigator.dart';
@@ -29,40 +30,14 @@ class FocusWeekdayAveragesCard extends StatefulWidget {
     required List<FocusSession> sessions,
     required DateTimeRange range,
     required DateTime now,
-  }) {
-    final start = range.start.atMidnight;
-    final end = range.end.atMidnight;
-    final today = now.atMidnight;
-    final limit = end.isBefore(today) ? end.addDays(-1) : today;
-
-    final weekdayOccurrences = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
-    if (!start.isAfter(limit)) {
-      var cursor = start;
-      while (!cursor.isAfter(limit)) {
-        weekdayOccurrences[cursor.weekday] =
-            (weekdayOccurrences[cursor.weekday] ?? 0) + 1;
-        cursor = cursor.addDays(1);
-      }
-    }
-
-    final weekdayTotals = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
-    for (final session in sessions) {
-      for (final slice in session.slices()) {
-        final d = slice.countedOn.atMidnight;
-        if (!d.isBefore(start) && d.isBefore(end)) {
-          weekdayTotals[d.weekday] =
-              (weekdayTotals[d.weekday] ?? 0) + slice.seconds;
-        }
-      }
-    }
-
-    final averages = <int, double>{};
-    for (var i = 1; i <= 7; i++) {
-      final occ = weekdayOccurrences[i] ?? 0;
-      averages[i] = occ == 0 ? 0.0 : (weekdayTotals[i] ?? 0) / occ;
-    }
-    return averages;
-  }
+    DateTime? oldestSession,
+  }) =>
+      computeWeekdayAverages(
+        sessions: sessions,
+        range: range,
+        now: now,
+        oldestSession: oldestSession,
+      );
 
   @override
   State<FocusWeekdayAveragesCard> createState() =>
@@ -90,6 +65,7 @@ class _FocusWeekdayAveragesCardState extends State<FocusWeekdayAveragesCard> {
         sessions: widget.focus.sessions,
         range: range,
         now: now,
+        oldestSession: widget.focus.firstSessionDate,
       );
     } else {
       weekdayAverages = _subTab == 0

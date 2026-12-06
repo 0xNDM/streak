@@ -57,53 +57,105 @@ class WeeklyFocusComparisonCard extends StatelessWidget {
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    context.l10n.focus_weekly_focus_target,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: context.tokens.muted,
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.l10n.focus_weekly_focus_target,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: context.tokens.muted,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Text(
-                        formatHoursShort(stats.weekSeconds),
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.5,
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          formatHoursShort(stats.weekSeconds),
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                          ),
                         ),
-                      ),
-                      Text(
-                        ' / ${target.toInt()}h',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: context.tokens.muted,
-                        ),
-                      ),
-                      if (onEditTarget != null) ...[
-                        const SizedBox(width: 6),
-                        GestureDetector(
-                          onTap: onEditTarget,
-                          child: Icon(
-                            LucideIcons.pencil,
-                            size: 14,
+                        Text(
+                          ' / ${target.toInt()}h',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
                             color: context.tokens.muted,
                           ),
                         ),
+                        if (onEditTarget != null) ...[
+                          const SizedBox(width: 6),
+                          GestureDetector(
+                            onTap: onEditTarget,
+                            child: Icon(
+                              LucideIcons.pencil,
+                              size: 14,
+                              color: context.tokens.muted,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox.shrink(),
+              if (stats.previousWeekSeconds > 0 || stats.weekSeconds > 0) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (isUp
+                              ? context.tokens.success
+                              : context.tokens.danger)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isUp
+                              ? LucideIcons.trendingUp
+                              : LucideIcons.trendingDown,
+                          size: 14,
+                          color: isUp
+                              ? context.tokens.success
+                              : context.tokens.danger,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            context.l10n.focus_vs_last_week(
+                              '${isUp ? '+' : '-'}${change.abs().round()}',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: isUp
+                                  ? context.tokens.success
+                                  : context.tokens.danger,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 14),

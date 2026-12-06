@@ -198,7 +198,7 @@ class _FocusLabelsViewState extends State<FocusLabelsView> {
                   ),
                   const SizedBox(width: 16),
                   _SummaryStat(
-                    label: context.l10n.focus_todays_sessions,
+                    label: context.l10n.focus_sessions,
                     value: '${analysis.totalSessions}',
                     icon: LucideIcons.circleCheck,
                   ),

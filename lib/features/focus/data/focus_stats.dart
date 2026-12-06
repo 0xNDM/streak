@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show DateTimeRange;
 import 'package:streak/core/extensions/date_extensions.dart';
 import 'package:streak/features/focus/data/focus_session.dart';
 import 'package:streak/features/focus/data/focus_timeframe.dart';
@@ -303,4 +304,187 @@ class FocusStats {
       timeframe: timeframe,
     );
   }
+}
+
+/// Computes average focus seconds per ISO weekday (`1..7`) over completed days
+/// in `[max(range.start, firstSessionDate), min(range.end, today))`.
+///
+/// Days strictly before `firstSessionDate` do not dilute the denominator, while
+/// missed/rest days on or after `firstSessionDate` and before `today` count as
+/// `0` seconds. In-progress `today` is excluded from both numerator and
+/// denominator.
+Map<int, double> computeWeekdayAverages({
+  required List<FocusSession> sessions,
+  required DateTimeRange range,
+  required DateTime now,
+  DateTime? oldestSession,
+}) {
+  final empty = <int, double>{for (var i = 1; i <= 7; i++) i: 0.0};
+  if (sessions.isEmpty) return empty;
+
+  final sliced = <FocusSession>[
+    for (final session in sessions) ...session.slices(),
+  ];
+  if (sliced.isEmpty) return empty;
+
+  var firstDay = oldestSession?.atMidnight;
+  if (firstDay == null) {
+    for (final slice in sliced) {
+      final d = slice.countedOn.atMidnight;
+      if (firstDay == null || d.isBefore(firstDay)) {
+        firstDay = d;
+      }
+    }
+  }
+  if (firstDay == null) return empty;
+
+  final rawStart = range.start.atMidnight;
+  final effectiveStart = firstDay.isAfter(rawStart) ? firstDay : rawStart;
+  final today = now.atMidnight;
+  final rawEnd = range.end.atMidnight;
+  final exclusiveEnd = rawEnd.isBefore(today) ? rawEnd : today;
+
+  if (!effectiveStart.isBefore(exclusiveEnd)) return empty;
+
+  final weekdayOccurrences = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
+  var cursor = effectiveStart;
+  while (cursor.isBefore(exclusiveEnd)) {
+    weekdayOccurrences[cursor.weekday] =
+        (weekdayOccurrences[cursor.weekday] ?? 0) + 1;
+    cursor = cursor.addDays(1);
+  }
+
+  final weekdayTotals = <int, int>{for (var i = 1; i <= 7; i++) i: 0};
+  for (final slice in sliced) {
+    final d = slice.countedOn.atMidnight;
+    if (!d.isBefore(effectiveStart) && d.isBefore(exclusiveEnd)) {
+      weekdayTotals[d.weekday] =
+          (weekdayTotals[d.weekday] ?? 0) + slice.seconds;
+    }
+  }
+
+  return {
+    for (var i = 1; i <= 7; i++)
+      i: (weekdayOccurrences[i] ?? 0) == 0
+          ? 0.0
+          : (weekdayTotals[i] ?? 0) / weekdayOccurrences[i]!,
+  };
+}
+
+int _timeOfDayBucketIndex(int hour) {
+  if (hour >= 4 && hour < 11) return 0; // Morning: 04:00 - 11:00
+  if (hour >= 11 && hour < 17) return 1; // Afternoon: 11:00 - 17:00
+  if (hour >= 17 && hour < 22) return 2; // Evening: 17:00 - 22:00
+  return 3; // Night: 22:00 - 04:00
+}
+
+/// Allocates each slice's focus seconds across local time-of-day buckets
+/// proportionally to its wall-clock overlap with each bucket (Option 4A),
+/// using Largest Remainder (Hamilton) rounding to preserve integer totals.
+({
+  int morningSec,
+  int afternoonSec,
+  int eveningSec,
+  int nightSec,
+  int totalSec,
+}) computeTimeOfDayBreakdown({
+  required List<FocusSession> sessions,
+  DateTime? start,
+  DateTime? end,
+}) {
+  final totals = [0, 0, 0, 0];
+
+  for (final session in sessions) {
+    for (final slice in session.slices()) {
+      final sec = slice.seconds;
+      if (sec <= 0) continue;
+
+      final dt = slice.countedOn.atMidnight;
+      if (start != null && dt.isBefore(start)) continue;
+      if (end != null && !dt.isBefore(end)) continue;
+
+      final localStart = slice.startedAt.toLocal();
+      final localEnd = slice.endedAt.toLocal();
+
+      if (!localEnd.isAfter(localStart)) {
+        totals[_timeOfDayBucketIndex(localStart.hour)] += sec;
+        continue;
+      }
+
+      final overlaps = [0, 0, 0, 0];
+      var cursor = localStart;
+      while (cursor.isBefore(localEnd)) {
+        final y = cursor.year;
+        final m = cursor.month;
+        final d = cursor.day;
+        final boundaries = [
+          DateTime(y, m, d, 4),
+          DateTime(y, m, d, 11),
+          DateTime(y, m, d, 17),
+          DateTime(y, m, d, 22),
+          DateTime(y, m, d + 1),
+        ];
+        var nextBoundary = boundaries.last;
+        for (final b in boundaries) {
+          if (b.isAfter(cursor)) {
+            nextBoundary = b;
+            break;
+          }
+        }
+        final segEnd =
+            nextBoundary.isBefore(localEnd) ? nextBoundary : localEnd;
+        final overlapMs = segEnd.difference(cursor).inMilliseconds;
+        if (overlapMs > 0) {
+          overlaps[_timeOfDayBucketIndex(cursor.hour)] += overlapMs;
+        }
+        if (!segEnd.isAfter(cursor)) break;
+        cursor = segEnd;
+      }
+
+      final totalOverlap =
+          overlaps[0] + overlaps[1] + overlaps[2] + overlaps[3];
+      if (totalOverlap <= 0) {
+        totals[_timeOfDayBucketIndex(localStart.hour)] += sec;
+        continue;
+      }
+
+      final totalOverlapBig = BigInt.from(totalOverlap);
+      final secBig = BigInt.from(sec);
+      final baseAlloc = List<int>.filled(4, 0);
+      final remainders = List<BigInt>.filled(4, BigInt.zero);
+      var allocatedSum = 0;
+
+      for (var i = 0; i < 4; i++) {
+        final num = secBig * BigInt.from(overlaps[i]);
+        final q = (num ~/ totalOverlapBig).toInt();
+        baseAlloc[i] = q;
+        remainders[i] = num % totalOverlapBig;
+        allocatedSum += q;
+      }
+
+      final leftover = sec - allocatedSum;
+      if (leftover > 0) {
+        final order = [0, 1, 2, 3]
+          ..sort((a, b) {
+            final cmp = remainders[b].compareTo(remainders[a]);
+            return cmp != 0 ? cmp : a.compareTo(b);
+          });
+        for (var i = 0; i < leftover; i++) {
+          baseAlloc[order[i]]++;
+        }
+      }
+
+      for (var i = 0; i < 4; i++) {
+        totals[i] += baseAlloc[i];
+      }
+    }
+  }
+
+  return (
+    morningSec: totals[0],
+    afternoonSec: totals[1],
+    eveningSec: totals[2],
+    nightSec: totals[3],
+    totalSec: totals[0] + totals[1] + totals[2] + totals[3],
+  );
 }
