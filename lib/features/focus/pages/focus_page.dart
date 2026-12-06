@@ -66,14 +66,19 @@ class _FocusPageState extends State<FocusPage> {
   late final FocusController _focus = context.read<FocusController>();
 
   Timer? _lead;
+  Timer? _pauseUiTimer;
   int _leadValue = 0;
   bool _immersive = false;
   bool _big = false;
+  late final Set<String> _initialSessionIds;
 
   @override
   void initState() {
     super.initState();
+    _initialSessionIds = _focus.sessions.map((s) => s.id).toSet();
     _focus.completedTick.addListener(_celebrate);
+    _focus.addListener(_onFocusChanged);
+    _syncPauseUiTimer();
     if (_focus.isCompleted) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _celebrate());
     }
@@ -125,6 +130,7 @@ class _FocusPageState extends State<FocusPage> {
     _lead?.cancel();
     if (!context.read<SettingsController>().focusLeadIn) {
       setState(() => _leadValue = 0);
+      _syncPauseUiTimer();
       then();
       return;
     }
@@ -134,8 +140,56 @@ class _FocusPageState extends State<FocusPage> {
       setState(() => _leadValue--);
       if (_leadValue > 0) return;
       timer.cancel();
+      _syncPauseUiTimer();
       then();
     });
+  }
+
+  bool get _shouldShowPausedPill =>
+      _leadValue == 0 &&
+      _focus.isActive &&
+      !_focus.isRunning &&
+      !_focus.isBreak &&
+      !_focus.isCompleted &&
+      _focus.pausedAt != null;
+
+  void _onFocusChanged() {
+    if (!mounted) return;
+    _syncPauseUiTimer();
+  }
+
+  void _syncPauseUiTimer() {
+    if (_shouldShowPausedPill) {
+      if (_pauseUiTimer != null) return;
+      _pauseUiTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (!mounted) return;
+        if (!_shouldShowPausedPill) {
+          _pauseUiTimer?.cancel();
+          _pauseUiTimer = null;
+          return;
+        }
+        setState(() {});
+      });
+    } else {
+      _pauseUiTimer?.cancel();
+      _pauseUiTimer = null;
+    }
+  }
+
+  FocusSession? _findRecentSavedSession(FocusController focus, DateTime now) {
+    final completed = focus.savedCompletedSession;
+    if (completed != null) return completed;
+    FocusSession? newest;
+    for (final session in focus.sessions) {
+      if (_initialSessionIds.contains(session.id)) continue;
+      if (now.difference(session.endedAt).abs() > const Duration(seconds: 5)) {
+        continue;
+      }
+      if (newest == null || session.endedAt.isAfter(newest.endedAt)) {
+        newest = session;
+      }
+    }
+    return newest;
   }
 
   @override
@@ -144,8 +198,11 @@ class _FocusPageState extends State<FocusPage> {
     if (_immersive) DesktopWindow.setFullscreen(false);
     WakelockPlus.disable();
     _lead?.cancel();
+    _pauseUiTimer?.cancel();
+    _pauseUiTimer = null;
     _confetti.dispose();
     _focus.completedTick.removeListener(_celebrate);
+    _focus.removeListener(_onFocusChanged);
     super.dispose();
   }
 
@@ -311,18 +368,19 @@ class _FocusPageState extends State<FocusPage> {
         starting ? (widget.startMinutes ?? focus.targetMinutes) : focus.targetMinutes;
     final inset = MediaQuery.viewInsetsOf(context).bottom;
 
-    if (!focus.isActive && !_leaving && _leadValue == 0) {
+    final isActive = context.select<FocusController, bool>((f) => f.isActive);
+    if (!isActive && !_leaving && _leadValue == 0) {
       _leaving = true;
+      final saved = _findRecentSavedSession(focus, DateTime.now());
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          final savedSeconds =
-              focus.sessions.lastOrNull?.seconds ?? leadMinutes * 60;
+        if (!mounted) return;
+        if (saved != null) {
           AppSnackbar.success(
             context,
-            context.l10n.focus_saved(formatHoursShort(savedSeconds)),
+            context.l10n.focus_saved(formatHoursShort(saved.seconds)),
           );
-          AppNavigator.pop();
         }
+        AppNavigator.pop();
       });
     }
 
@@ -359,7 +417,6 @@ class _FocusPageState extends State<FocusPage> {
               Positioned.fill(
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: _toggleRunning,
                   onDoubleTap: _toggleBig,
                 ),
               ),
@@ -428,9 +485,29 @@ class _FocusPageState extends State<FocusPage> {
 
                 final clock = GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: _toggleRunning,
                   onDoubleTap: _toggleBig,
                   child: dial,
+                );
+
+                final pausedPill = AnimatedBuilder(
+                  animation: focus,
+                  builder: (context, _) {
+                    final pausedAt = focus.pausedAt;
+                    final show = !leading &&
+                        focus.isActive &&
+                        !focus.isRunning &&
+                        !focus.isBreak &&
+                        !focus.isCompleted &&
+                        pausedAt != null;
+                    if (!show) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: _PausedStatusPill(
+                        pausedAt: pausedAt,
+                        pauseTimeout: focus.pauseTimeout,
+                      ),
+                    );
+                  },
                 );
 
                 final controls = AnimatedBuilder(
@@ -457,6 +534,7 @@ class _FocusPageState extends State<FocusPage> {
                       Expanded(
                         child: FittedBox(fit: BoxFit.contain, child: clock),
                       ),
+                      pausedPill,
                     ],
                   );
                   final rail = AnimatedBuilder(
@@ -519,8 +597,10 @@ class _FocusPageState extends State<FocusPage> {
                                           onDone: _doneCompleted,
                                           onStartNew: _startNewCompleted,
                                         )
-                                      else
+                                      else ...[
+                                        pausedPill,
                                         controls,
+                                      ],
                                     ],
                                   ],
                                 ),
@@ -565,11 +645,13 @@ class _FocusPageState extends State<FocusPage> {
                             onStartNew: _startNewCompleted,
                           ),
                         )
-                      else
+                      else ...[
+                        pausedPill,
                         KeyedSubtree(
                           key: const ValueKey('focus-controls'),
                           child: controls,
                         ),
+                      ],
                       const SizedBox(height: 22),
                     ],
                     Padding(
@@ -1319,10 +1401,9 @@ class _CompletedBanner extends StatelessWidget {
     final focus = context.watch<FocusController>();
     final habits = context.watch<HabitsController>();
     final habit = focus.habitId.isEmpty ? null : habits.byId(focus.habitId);
-    final minutes = focus.targetMinutes;
-    final durationStr = minutes < 60
-        ? '${minutes}m'
-        : (minutes % 60 == 0 ? '${minutes ~/ 60}h' : '${minutes ~/ 60}h ${minutes % 60}m');
+    final actualSeconds =
+        focus.savedCompletedSession?.seconds ?? focus.elapsedSeconds;
+    final durationStr = formatHoursShort(actualSeconds);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
@@ -1420,6 +1501,60 @@ class _CompletedBanner extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PausedStatusPill extends StatelessWidget {
+  const _PausedStatusPill({
+    required this.pausedAt,
+    required this.pauseTimeout,
+  });
+
+  final DateTime pausedAt;
+  final Duration pauseTimeout;
+
+  @override
+  Widget build(BuildContext context) {
+    final elapsed = DateTime.now().difference(pausedAt);
+    final pausedMinutes = elapsed.isNegative ? 0 : elapsed.inMinutes;
+    final pausedText = pausedMinutes < 1 ? '<1m' : '${pausedMinutes}m';
+    final timeoutMinutes = pauseTimeout.inMinutes;
+    final limitText = timeoutMinutes >= 1
+        ? '${timeoutMinutes}m'
+        : '${pauseTimeout.inSeconds}s';
+
+    return Container(
+      key: const ValueKey('focus-paused-pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.14),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            LucideIcons.clock,
+            size: 13,
+            color: Colors.white.withValues(alpha: 0.72),
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              'Paused $pausedText · auto-ends at $limitText',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Colors.white.withValues(alpha: 0.8),
+              ),
+            ),
           ),
         ],
       ),
